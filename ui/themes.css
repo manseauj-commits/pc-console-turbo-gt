@@ -7,34 +7,157 @@
 #deco { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity .6s; }
 body { transition: background-color .6s; }
 
-/* ------------------------------------------------------------ PS1: grey plastic (light theme) */
+/* ------------------------------------------------------------ PS1: grey plastic, skeuomorphic (light theme)
+   The console had no menu OS, so this theme is built from the hardware: moulded grey plastic, a disc lid,
+   big convex round buttons in four colours, rubber capsule keys, jewel-case box art. */
 body[data-theme="ps1"] {
-  --art: .3;
-  --bg: #c4c4c0; --fg-rgb: 28, 28, 34; --scrim-rgb: 208, 208, 204;
+  --art: .2;
+  --bg: #c4c4c0; --fg-rgb: 28, 28, 34; --scrim-rgb: 206, 206, 202;
   --text: #1c1c22; --muted: rgba(28, 28, 36, .58); --text-soft: rgba(28, 28, 36, .82);
-  --accent: #3b4fc4;
-  --sel-bg: linear-gradient(180deg, #5b5e6b, #2e3038); --sel-fg: #fff; --sel-muted: #d4d6de;
-  --focus: #2e3038; --focus-w: .2rem; --radius: .15rem; --radius-lg: .2rem; --pill: .2rem;
+  --accent: #2f6be0;
+  --p-red: #e0403a; --p-green: #1fa865; --p-yellow: #f2be24; --p-blue: #2f6be0;
+  --sel-bg: linear-gradient(180deg, #555864, #2c2e36); --sel-fg: #fff; --sel-muted: #d4d6de;
+  --focus: var(--p-blue); --focus-w: .3rem; --radius: .3rem; --radius-lg: .45rem; --pill: 2rem;
   --font: Arial, "Segoe UI", sans-serif;
-  --glass-strong: rgba(222, 222, 218, .97); --line: rgba(0, 0, 0, .14);
+  --glass-strong: #cfcfcb; --line: rgba(0, 0, 0, .14);
+  /* convex plastic: a light top edge, a dark bottom edge and the depth of the part below it */
+  --raised: inset 0 .1rem 0 rgba(255,255,255,.85), inset 0 -.15rem .1rem rgba(0,0,0,.14), 0 .2rem 0 #92928e, 0 .4rem .7rem rgba(0,0,0,.2);
+  --pressed: inset 0 .2rem .45rem rgba(0,0,0,.55), inset 0 -.05rem 0 rgba(255,255,255,.15), 0 .06rem 0 rgba(255,255,255,.7);
 }
-/* the console's lid: light grey with faint ridges */
+/* the console's lid: moulded grey with fine ridges, and the round disc lid pressed into it */
 body[data-theme="ps1"] #bg {
   background:
-    repeating-linear-gradient(180deg, rgba(255,255,255,.18) 0 .12rem, rgba(0,0,0,.035) .12rem .3rem, transparent .3rem 1.6rem),
+    radial-gradient(circle at 84% 42%, rgba(0,0,0,.05) 0 1.6rem, rgba(255,255,255,.5) 1.6rem 1.75rem, transparent 1.75rem),
+    radial-gradient(circle at 84% 42%, transparent 0 21rem, rgba(0,0,0,.1) 21rem 21.25rem, rgba(255,255,255,.55) 21.25rem 21.55rem, transparent 21.55rem),
+    radial-gradient(circle at 84% 42%, rgba(255,255,255,.16), transparent 21rem),
+    repeating-linear-gradient(180deg, rgba(255,255,255,.16) 0 .12rem, rgba(0,0,0,.03) .12rem .3rem, transparent .3rem 1.6rem),
     linear-gradient(180deg, #e2e2de, #b4b4b0);
 }
-body[data-theme="ps1"] #brand { color: #000; }
-body[data-theme="ps1"] #hero-title { font-family: "Arial Black", Arial, sans-serif; letter-spacing: 0; text-shadow: none; }
-body[data-theme="ps1"] .tab, body[data-theme="ps1"] .chip { text-transform: uppercase; letter-spacing: .08em; font-size: .95rem; }
-/* chunky 90s bevels */
-body[data-theme="ps1"] .tile { box-shadow: inset .12rem .12rem 0 rgba(255,255,255,.35), .3rem .3rem 0 rgba(0,0,0,.28); }
-body[data-theme="ps1"] .tile.focused { box-shadow: 0 0 0 .22rem #2e3038, .45rem .45rem 0 rgba(0,0,0,.3); }
-body[data-theme="ps1"] .btn, body[data-theme="ps1"] .chip, body[data-theme="ps1"] .tab.active {
-  box-shadow: inset .1rem .1rem 0 rgba(255,255,255,.45), inset -.1rem -.1rem 0 rgba(0,0,0,.25);
+body[data-theme="ps1"] #brand { color: #3a3c45; filter: drop-shadow(0 .08rem 0 rgba(255,255,255,.8)); }
+body[data-theme="ps1"] #hero-title {
+  font-family: "Arial Black", Arial, sans-serif; letter-spacing: 0;
+  text-shadow: 0 .09rem 0 rgba(255,255,255,.75), 0 -.04rem 0 rgba(0,0,0,.15);  /* stamped into the plastic */
 }
-body[data-theme="ps1"] #modal .panel { border: .15rem solid #8d8e96; box-shadow: inset .15rem .15rem 0 #fff, .45rem .45rem 0 rgba(0,0,0,.3); }
-body[data-theme="ps1"] .glyph.key { background: #2e3038; color: #fff; }
+
+/* tabs and chips: rubber capsule keys; the active one is pressed in, with a lit LED */
+body[data-theme="ps1"] .tab, body[data-theme="ps1"] .chip {
+  text-transform: uppercase; letter-spacing: .08em; font-size: .95rem; color: #4a4b55;
+  background: linear-gradient(180deg, #e0e0dc, #b6b6b2); box-shadow: var(--raised);
+  transition: transform .1s, box-shadow .1s, background .15s, color .15s;
+}
+body[data-theme="ps1"] .tab { position: relative; padding: .5rem 1.4rem; margin-right: .3rem; }
+body[data-theme="ps1"] .tab.active, body[data-theme="ps1"] .chip.selected {
+  background: linear-gradient(180deg, #3e404a, #2a2c33); color: #fff; transform: translateY(.18rem); box-shadow: var(--pressed);
+}
+body[data-theme="ps1"] .tab.active { padding-left: 2.3rem; }
+body[data-theme="ps1"] .tab.active::before {
+  content: ''; position: absolute; left: 1rem; top: 50%; width: .55rem; height: .55rem; margin-top: -.275rem; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #d8ffe6, #3ce07c 45%, #138a45); box-shadow: 0 0 .5rem #3ce07c, 0 0 1rem rgba(60,224,124,.6);
+}
+body[data-theme="ps1"] .chip.focused {
+  background: linear-gradient(180deg, #555864, #2c2e36); color: #fff;
+  box-shadow: 0 0 0 .2rem #e8e8e4, 0 0 0 .38rem var(--p-blue), 0 .4rem .8rem rgba(0,0,0,.25);
+}
+body[data-theme="ps1"] .chip.selected.focused { box-shadow: var(--pressed), 0 0 0 .2rem #e8e8e4, 0 0 0 .38rem var(--p-blue); }
+body[data-theme="ps1"] .chip.clear { background: transparent; box-shadow: inset 0 0 0 .12rem rgba(0,0,0,.25); }
+body[data-theme="ps1"] .bumper .glyph { background: linear-gradient(180deg, #5a5d69, #2e3038); color: #fff; box-shadow: var(--raised); }
+
+/* home genre filter: the controller's Select / Start keys - small dark rubber keys
+   with the name printed underneath on the grey plastic; the chosen one is pressed in */
+body[data-theme="ps1"] #home-genres { bottom: 18.6rem; }
+body[data-theme="ps1"] #home-genres .chips { gap: 1.3rem; padding: .3rem .8rem .2rem; }
+body[data-theme="ps1"] #home-genres .chip,
+body[data-theme="ps1"] #home-genres .chip.selected {
+  display: flex; flex-direction: column; align-items: center; gap: .32rem; padding: 0;
+  background: none; box-shadow: none; transform: none; color: #3a3b42;
+  font: 400 .8rem/1 Arial, sans-serif; letter-spacing: .04em; text-transform: uppercase;
+}
+body[data-theme="ps1"] #home-genres .chip::before {
+  content: ''; width: 2.4rem; height: 1.05rem; border-radius: .3rem .3rem .4rem .4rem;
+  background: linear-gradient(180deg, #4a4b52, #26272c 70%);
+  box-shadow: inset 0 .08rem 0 rgba(255,255,255,.25), 0 .14rem 0 #17181b, 0 .25rem .35rem rgba(0,0,0,.3), 0 0 0 .2rem rgba(0,0,0,.07);
+  transition: transform .1s, box-shadow .1s;
+}
+body[data-theme="ps1"] #home-genres .chip.selected { color: #111; font-weight: 700; }
+body[data-theme="ps1"] #home-genres .chip.selected::before {
+  transform: translateY(.12rem);
+  background: linear-gradient(180deg, #2c2d33, #1c1d21);
+  box-shadow: inset 0 .1rem .2rem rgba(0,0,0,.6), 0 .03rem 0 #17181b, 0 0 0 .2rem rgba(0,0,0,.1), 0 0 .55rem .15rem rgba(47,107,224,.45);
+}
+body[data-theme="ps1"] #home-genres .chip.selected .t { border-bottom: .14rem solid var(--p-blue); padding-bottom: .1rem; }
+/* the trigger hints read like the moulded L / R marks on the controller's shoulders */
+body[data-theme="ps1"] .trig .glyph { background: linear-gradient(180deg, #dcdcd8, #b4b4b0); color: #55565e; box-shadow: var(--raised); border-radius: .6rem .6rem .3rem .3rem; }
+
+/* box art: CD jewel cases with a clear frame, a dark spine and a sheen */
+body[data-theme="ps1"] #hero-box {
+  box-shadow: 0 0 0 .25rem #ecece8, 0 0 0 .4rem #8f8f8b, .5rem .9rem 1.6rem rgba(0,0,0,.35);
+}
+body[data-theme="ps1"] #hero-box::after {
+  content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgba(20,20,26,.55) 0 1rem, rgba(255,255,255,.4) 1rem 1.12rem, rgba(0,0,0,.12) 1.12rem 1.3rem, transparent 1.3rem),
+    linear-gradient(118deg, rgba(255,255,255,.42) 0%, rgba(255,255,255,.08) 32%, transparent 33%, transparent 70%, rgba(255,255,255,.12) 100%);
+}
+body[data-theme="ps1"] .tile { box-shadow: 0 0 0 .16rem #ecece8, 0 0 0 .26rem #9a9a96, .3rem .45rem .7rem rgba(0,0,0,.3); }
+body[data-theme="ps1"] .tile.focused {
+  box-shadow: 0 0 0 .2rem #f4f4f0, 0 0 0 .5rem var(--p-blue), 0 0 1.6rem rgba(47,107,224,.45), .5rem .8rem 1.2rem rgba(0,0,0,.35);
+}
+
+/* Play and Options: big round grey buttons, like the console's power and open buttons:
+   slightly domed plastic sitting in a recessed ring, the label printed on them in colour */
+body[data-theme="ps1"] #hero-actions { gap: 1.8rem; margin-top: .7rem; padding: .45rem; }
+body[data-theme="ps1"] #hero-actions .btn {
+  --ink: #139c8b;
+  width: 5.2rem; height: 5.2rem; padding: 0; border-radius: 50%;
+  flex-direction: column; justify-content: center; gap: .35rem;
+  font: 400 .86rem/1 Arial, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--ink);
+  text-shadow: 0 .05rem 0 rgba(255,255,255,.6);
+  background:
+    radial-gradient(circle at 50% 35%, rgba(255,255,255,.55), rgba(255,255,255,0) 60%),
+    radial-gradient(circle at 50% 50%, #c9c9c6 0 62%, #b3b3b0 100%);
+  box-shadow:
+    inset 0 .12rem .1rem rgba(255,255,255,.9), inset 0 -.2rem .35rem rgba(0,0,0,.16),  /* the dome */
+    0 .1rem .15rem rgba(0,0,0,.35),                                                     /* lip */
+    0 0 0 .38rem #b9b9b5, 0 0 0 .44rem rgba(0,0,0,.18), 0 .08rem 0 .48rem rgba(255,255,255,.75); /* the recess */
+}
+body[data-theme="ps1"] #hero-actions .btn.ghost { --ink: #1f8fc4; }
+body[data-theme="ps1"] #hero-actions .btn .glyph {
+  min-width: 1.5rem; height: 1.5rem; font-size: .7rem; padding: 0 .4rem; color: #5b5d66; text-shadow: none;
+  background: linear-gradient(180deg, #d4d4d0, #b9b9b5); box-shadow: inset 0 .06rem 0 rgba(255,255,255,.8), 0 .06rem .08rem rgba(0,0,0,.3);
+}
+
+/* button hints: small round convex keys */
+body[data-theme="ps1"] .glyph { box-shadow: inset 0 .08rem 0 rgba(255,255,255,.55), inset 0 -.12rem .1rem rgba(0,0,0,.25), 0 .12rem 0 rgba(0,0,0,.3); }
+body[data-theme="ps1"] .glyph.key { background: linear-gradient(180deg, #dcdcd8, #b4b4b0); color: #1f9fb0; border-radius: 1rem; }
+body[data-theme="ps1"] .glyph.ps { background: linear-gradient(180deg, #5a5d69, #2e3038); }
+body[data-theme="ps1"] #hints::before {   /* four-colour trim along the bottom edge of the screen */
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: .25rem;
+  background: linear-gradient(90deg, var(--p-red) 0 25%, var(--p-yellow) 25% 50%, var(--p-green) 50% 75%, var(--p-blue) 75%);
+  opacity: .85;
+}
+body[data-theme="ps1"] .tag { background: linear-gradient(180deg, #dadad6, #bdbdb9); border: 0; box-shadow: var(--raised); }
+
+/* menus: a plastic case with screws in the corners, items as keys */
+body[data-theme="ps1"] #modal { background: rgba(60,60,66,.45); }
+body[data-theme="ps1"] #modal .panel {
+  border: 0; border-radius: 1.2rem;
+  background:
+    radial-gradient(circle at 1.1rem 1.1rem, #8d8d89 0 .28rem, #f2f2ee .28rem .38rem, transparent .4rem),
+    radial-gradient(circle at calc(100% - 1.1rem) 1.1rem, #8d8d89 0 .28rem, #f2f2ee .28rem .38rem, transparent .4rem),
+    radial-gradient(circle at 1.1rem calc(100% - 1.1rem), #8d8d89 0 .28rem, #f2f2ee .28rem .38rem, transparent .4rem),
+    radial-gradient(circle at calc(100% - 1.1rem) calc(100% - 1.1rem), #8d8d89 0 .28rem, #f2f2ee .28rem .38rem, transparent .4rem),
+    repeating-linear-gradient(180deg, rgba(255,255,255,.07) 0 .1rem, transparent .1rem 1.2rem),
+    linear-gradient(180deg, #dcdcd8, #bcbcb8);
+  box-shadow: inset 0 .15rem 0 #fff, inset 0 -.25rem .2rem rgba(0,0,0,.15), 0 .5rem 0 #8a8a86, 0 1.4rem 3rem rgba(0,0,0,.45);
+  padding: 2rem 1.6rem 1.6rem;
+}
+body[data-theme="ps1"] #modal h3 { font-family: "Arial Black", Arial, sans-serif; text-shadow: 0 .08rem 0 rgba(255,255,255,.8); }
+body[data-theme="ps1"] .mi { border-radius: 2rem; transition: background .12s, color .12s, box-shadow .12s; }
+body[data-theme="ps1"] .mi.focused { box-shadow: var(--raised); }
+body[data-theme="ps1"] .mi.primary { background: linear-gradient(180deg, #34c47e, var(--p-green)); color: #fff; box-shadow: var(--raised); }
+body[data-theme="ps1"] .mi.primary.focused { background: linear-gradient(180deg, #4a86f2, var(--p-blue)); color: #fff; }
+body[data-theme="ps1"] .own-row.focused { background: linear-gradient(180deg, #dcdcd8, #c2c2be); box-shadow: 0 0 0 .25rem var(--p-blue), var(--raised); }
+body[data-theme="ps1"] .glyph.ps { color: #fff; }
 body[data-theme="ps1"] #pad-indicator svg { fill: #1c1c22; }
 
 /* ------------------------------------------------------------ PS2: black monolith */
@@ -171,27 +294,43 @@ body[data-theme="series"] .mi.primary.focused, body[data-theme="series"] .box.on
 .boot-turbo .emblem::after { content: ''; position: absolute; inset: 0; opacity: 0; background: linear-gradient(105deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%); background-size: 300% 100%; -webkit-mask: url(logo.svg) center / contain no-repeat; animation: sweep .9s ease-out 1.05s forwards; }
 @keyframes sweep { 0% { opacity: 1; background-position: 100% 0; } 100% { opacity: 1; background-position: 0 0; } }
 
-/* ---- ps1: white screen where a four-colour diamond assembles, then a cut to black */
+/* ---- ps1: white "maker" screen with an orange gradient diamond, then a cut to black
+   where a 3D emblem stands up: a red block T on a four-colour G lying flat */
 .boot-ps1 { background: #000; color: #fff; }
 .boot-ps1 .white {
-  position: absolute; inset: 0; z-index: 2; background: #fff;
+  position: absolute; inset: 0; z-index: 6; background: #faf7f7;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   animation: ps1White 1.85s linear forwards;
 }
 @keyframes ps1White { 0%, 86% { opacity: 1; } 100% { opacity: 0; } }
-.boot-ps1 .diamond { position: relative; width: 12rem; height: 12rem; transform: rotate(45deg) scale(.92); animation: ps1Settle 1.5s cubic-bezier(.2,.8,.2,1) forwards; }
-@keyframes ps1Settle { to { transform: rotate(45deg) scale(1); } }
-.boot-ps1 .diamond i { position: absolute; inset: 0; opacity: 0; animation: ps1Facet .7s cubic-bezier(.16,.9,.25,1) forwards; }
-.boot-ps1 .d1 { clip-path: polygon(0 0,100% 0,50% 50%); background: linear-gradient(180deg,#f04a3c,#d22a2a); --dx:0; --dy:-7rem; animation-delay:.12s !important; }
-.boot-ps1 .d2 { clip-path: polygon(100% 0,100% 100%,50% 50%); background: linear-gradient(270deg,#f8cf2a,#f0b51c); --dx:7rem; --dy:0; animation-delay:.24s !important; }
-.boot-ps1 .d3 { clip-path: polygon(100% 100%,0 100%,50% 50%); background: linear-gradient(0deg,#1fa865,#36c27c); --dx:0; --dy:7rem; animation-delay:.36s !important; }
-.boot-ps1 .d4 { clip-path: polygon(0 100%,0 0,50% 50%); background: linear-gradient(90deg,#2f6be0,#4a86f2); --dx:-7rem; --dy:0; animation-delay:.48s !important; }
-@keyframes ps1Facet { from { opacity: 0; transform: translate(var(--dx),var(--dy)); } to { opacity: 1; transform: none; } }
-.boot-ps1 .diamond::after { content: ''; position: absolute; inset: 0; opacity: 0; background: linear-gradient(105deg,transparent 35%,rgba(255,255,255,.8) 50%,transparent 65%); background-size: 300% 100%; animation: sweep .8s ease-out .95s forwards; }
-.boot-ps1 .caption { margin-top: 5.2rem; font-family: Arial, sans-serif; font-size: 1.25rem; font-weight: 700; letter-spacing: .55em; margin-right: -.55em; color: #9b9ba3; opacity: 0; animation: bFade .5s ease .75s forwards; }
-.boot-ps1 .stage { opacity: 0; animation: bFade .45s ease 1.9s forwards; }
-.boot-ps1 .word { font-family: Arial, sans-serif; font-weight: 700; letter-spacing: .3em; }
-.boot-ps1 .sub, .boot-ps1 .divider { color: #a8a8a8; font-family: Arial, sans-serif; }
+.boot-ps1 .maker, .boot-ps1 .maker-sub { color: #1c3a78; opacity: 0; animation: bFade .45s ease forwards; }
+.boot-ps1 .maker { font: 900 3.2rem/1 "Arial Black", Arial, sans-serif; letter-spacing: .14em; margin-right: -.14em; animation-delay: .15s; }
+.boot-ps1 .maker-sub { margin-top: 1.4rem; font: 400 2.3rem/1.05 Arial, sans-serif; letter-spacing: .02em; text-align: center; animation-delay: .55s; }
+.boot-ps1 .gem { width: 15rem; height: 15rem; margin-top: 1.6rem; opacity: 0; transform: scale(.7) rotate(-90deg); animation: ps1Gem .9s cubic-bezier(.2,.9,.25,1.1) .25s forwards; }
+@keyframes ps1Gem { to { opacity: 1; transform: none; } }
+/* Phase 2 */
+.boot-ps1 .stage { opacity: 0; animation: bFade .2s ease 1.85s forwards; font-family: Arial, sans-serif; }
+.boot-ps1 .emblem3d { position: relative; width: 17rem; height: 13rem; margin-bottom: .6rem; perspective: 30rem; }
+.boot-ps1 .emblem3d .g {
+  position: absolute; left: .3rem; bottom: -.4rem; font: 900 11rem/1 "Arial Black", Arial, sans-serif;
+  background: linear-gradient(90deg, #f2be24 0 36%, #1fa865 36% 64%, #2f6be0 64%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  transform-origin: 50% 100%; transform: rotateX(90deg); opacity: 0;
+  animation: ps1Lie .7s cubic-bezier(.2,.8,.2,1) 1.95s forwards;
+}
+@keyframes ps1Lie { to { opacity: 1; transform: rotateX(64deg); } }
+.boot-ps1 .emblem3d .t {
+  position: absolute; left: 5.3rem; bottom: 1.6rem; z-index: 2; font: 900 12rem/.8 "Arial Black", Arial, sans-serif; color: #e3261c;
+  text-shadow: .05rem .05rem 0 #b81b13, .1rem .1rem 0 #b81b13, .15rem .15rem 0 #a51710, .2rem .2rem 0 #a51710,
+               .25rem .25rem 0 #92140e, .3rem .3rem 0 #92140e, .35rem .35rem 0 #7e110c, .6rem .9rem 1rem rgba(0,0,0,.6);
+  transform-origin: 50% 100%; transform: translateY(2rem) scaleY(.2); opacity: 0;
+  animation: ps1Stand .65s cubic-bezier(.2,.9,.3,1.2) 2.3s forwards;
+}
+@keyframes ps1Stand { to { opacity: 1; transform: none; } }
+.boot-ps1 .name, .boot-ps1 .lic, .boot-ps1 .code { opacity: 0; animation: bFade .5s ease forwards; text-align: center; }
+.boot-ps1 .name { font-size: 2rem; color: #b9b9bf; letter-spacing: .01em; animation-delay: 2.75s; }
+.boot-ps1 .lic { margin-top: 1.5rem; font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif; font-size: 1.15rem; font-weight: 700; line-height: 1.45; letter-spacing: .12em; color: #e4e4e8; animation-delay: 2.95s; }
+.boot-ps1 .code { margin-top: 1.2rem; font-size: .95rem; font-weight: 700; letter-spacing: .12em; color: #e4e4e8; animation-delay: 3.1s; }
 
 /* ---- ps2: black void, glowing towers rising out of blue fog */
 .boot-ps2 { background: #000; color: #dfe7ff; perspective: 60rem; }

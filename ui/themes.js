@@ -37,7 +37,7 @@ const Themes = (() => {
     // ------------------------------------------------------------------ PlayStation
     {
       id: 'ps1', name: 'PlayStation', era: '1994 · grey era',
-      deco: { type: 'particles', color: '70,72,90', count: 26, size: [1, 2.4], speed: 0.06, dir: 'up', alpha: 0.18 },
+      deco: { type: 'shapes', colors: ['224,64,58', '31,168,101', '242,190,36', '47,107,224'], count: 10, size: [12, 28], speed: 0.07, alpha: 0.15 },
       music: {
         volume: 0.36, chordSecs: 9,
         chords: [[57, 64, 67, 71, 72], [53, 60, 64, 67, 69], [48, 55, 59, 64, 67], [55, 62, 64, 67, 71]],
@@ -46,8 +46,8 @@ const Themes = (() => {
         chime: { notes: [76, 79, 81, 84, 88], wave: 'triangle', gain: 0.02, decay: 2, prob: 0.5 },
         reverb: { secs: 3, decay: 2.4, wet: 0.6, dry: 0.45 },
       },
-      // White screen: a low swell climbs while the diamond assembles, glittering at the top.
-      // Cut to black: one deep, wide chord with a soft thump under it.
+      // White screen: a low swell climbs while the orange diamond settles, glittering at the top.
+      // Cut to black: one deep, wide chord with a soft thump as the 3D emblem stands up.
       jingle(h, t) {
         h.swell(t, [28, 40, 47, 52], { rise: 1.35, dur: 2.0, gain: 0.11, from: 90, to: 3600, q: 8 });
         h.air(t + 0.1, 1.5, { from: 200, to: 4000, gain: 0.03 });
@@ -56,12 +56,30 @@ const Themes = (() => {
         h.chord(t + 1.85, [30, 37, 42, 49, 54, 58, 61], { waves: ['triangle', 'sawtooth'], gains: [0.09, 0.025], gain: 0.05, decay: 3.2 });
       },
       boot: {
-        ms: 3300,
+        ms: 4300,
         html: () => `<div class="white">
-            <div class="diamond"><i class="d1"></i><i class="d2"></i><i class="d3"></i><i class="d4"></i></div>
-            <div class="caption">${TITLE}</div>
+            <div class="maker">JEFF MANSEAU</div>
+            <svg class="gem" viewBox="0 0 100 100">
+              <defs>
+                <linearGradient id="ps1Gem" x1="0" x2="1" y1="0" y2="0">
+                  <stop offset="0" stop-color="#e4301c"/><stop offset=".3" stop-color="#f4831e"/>
+                  <stop offset=".5" stop-color="#ffd420"/><stop offset=".7" stop-color="#f4831e"/><stop offset="1" stop-color="#e4301c"/>
+                </linearGradient>
+                <linearGradient id="ps1Bolt" x1="0" x2="1" y1="0" y2="1">
+                  <stop offset="0" stop-color="#d9221a"/><stop offset=".5" stop-color="#e8481c"/><stop offset="1" stop-color="#b8160f"/>
+                </linearGradient>
+              </defs>
+              <polygon points="50,2 98,50 50,98 2,50" fill="url(#ps1Gem)"/>
+              <polygon points="58,17 33,55 48,55 41,83 68,44 53,44 62,17" fill="url(#ps1Bolt)"/>
+            </svg>
+            <div class="maker-sub">PC CONSOLE<br>TURBO GT</div>
           </div>
-          <div class="stage">${LOGO}<div class="word">${TITLE}</div>${FOOT}</div>`,
+          <div class="stage">
+            <div class="emblem3d"><span class="g">G</span><span class="t">T</span></div>
+            <div class="name">PC Console Turbo GT</div>
+            <div class="lic">あなたのパソコンを、ゲーム機に。</div>
+            <div class="code">${TAGLINE}</div>
+          </div>`,
       },
     },
     {
@@ -281,6 +299,7 @@ const Themes = (() => {
           vx: (Math.random() - 0.5) * cfg.speed * (cfg.type === 'goo' ? 3 : 1),
           vy: cfg.dir === 'up' ? -(0.3 + Math.random()) * cfg.speed * 2 : (Math.random() - 0.5) * cfg.speed,
           tw: Math.random() * Math.PI * 2,
+          kind: i % 4, rot: Math.random() * Math.PI * 2, spin: (Math.random() - 0.5) * 0.004,
         });
       }
     }
@@ -313,7 +332,20 @@ const Themes = (() => {
         p.x += p.vx * dt; p.y += p.vy * dt; p.tw += 0.03 * dt;
         if (p.y < -p.r) p.y = H + p.r; if (p.y > H + p.r) p.y = -p.r;
         if (p.x < -p.r) p.x = W + p.r; if (p.x > W + p.r) p.x = -p.r;
-        if (cfg.type === 'goo') {
+        if (cfg.type === 'shapes') {
+          // outlined geometric shapes in the theme's colours, drifting and turning slowly
+          p.rot += p.spin * dt;
+          const a = cfg.alpha * (0.7 + 0.3 * Math.sin(p.tw * 0.5)), r = p.r;
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+          ctx.strokeStyle = `rgba(${cfg.colors[p.kind % cfg.colors.length]},${a})`;
+          ctx.lineWidth = Math.max(2, r * 0.16); ctx.lineCap = ctx.lineJoin = 'round';
+          ctx.beginPath();
+          if (p.kind === 0) ctx.arc(0, 0, r, 0, Math.PI * 2);
+          else if (p.kind === 1) { ctx.moveTo(0, -r); ctx.lineTo(r * 0.87, r * 0.5); ctx.lineTo(-r * 0.87, r * 0.5); ctx.closePath(); }
+          else if (p.kind === 2) ctx.rect(-r * 0.78, -r * 0.78, r * 1.56, r * 1.56);
+          else { ctx.moveTo(-r * 0.8, -r * 0.8); ctx.lineTo(r * 0.8, r * 0.8); ctx.moveTo(r * 0.8, -r * 0.8); ctx.lineTo(-r * 0.8, r * 0.8); }
+          ctx.stroke(); ctx.restore();
+        } else if (cfg.type === 'goo') {
           const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r);
           g.addColorStop(0, `rgba(${col},${cfg.alpha * (0.7 + 0.3 * Math.sin(p.tw))})`);
           g.addColorStop(1, `rgba(${col},0)`);

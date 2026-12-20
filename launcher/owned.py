@@ -40,6 +40,21 @@ def _clean(text):
     return re.sub(r'\s+', ' ', text).strip()
 
 
+QUESTION = re.compile(r"^(who|what|where|when|why|how|is|are|am|do|does|did|can|could|will|would|should|shall|"
+                      r"may|have|has|was|were|which|whose|ever|anybody|anyone|somebody|someone)\b", re.I)
+
+
+def _fix_marks(title):
+    """Epic's catalog cache stores ™ and ® as '?' ('LEGO? Batman? 2', 'Darkest Dungeon?').
+    The original symbol is lost, so drop it: a '?' glued to a word and followed by a space or
+    punctuation is never a real question mark. A trailing one is kept only when the title reads
+    like a question ('Who's Your Daddy?')."""
+    title = re.sub(r'(?<=[\w\'’)])\?(?=[\s:,.\-–—/)]|$)', lambda m: '\0', title)
+    if title.endswith('\0') and QUESTION.match(title):
+        title = title[:-1] + '?'
+    return re.sub(r'\s+', ' ', title.replace('\0', '')).strip()
+
+
 def _norm(name):
     return artwork._norm(re.sub(r'[™®©]', '', name or ''))
 
@@ -58,7 +73,7 @@ def epic(installed_ids):
         if 'games' not in cats or (it.get('mainGameItem') or {}).get('id'):
             continue  # software, engines, DLC
         apps = [r.get('appId') for r in it.get('releaseInfo', []) if r.get('appId')]
-        title = it.get('title') or ''
+        title = _fix_marks(it.get('title') or '')
         if not apps or SKIP_NAME.search(title) or any(f'epic:{a}' in installed_ids for a in apps):
             continue
         imgs = {k.get('type'): k.get('url') for k in it.get('keyImages', [])}
@@ -70,7 +85,7 @@ def epic(installed_ids):
             'portrait': imgs.get('DieselGameBoxTall') or imgs.get('Thumbnail'),
             'wide': imgs.get('DieselGameBox'),
             'install': f'com.epicgames.launcher://apps/{ns}%3A{cid}%3A{apps[0]}?action=install',
-            'hint': {'description': _clean(it.get('description')) if it.get('description') != title else '',
+            'hint': {'description': _clean(it.get('description')) if _fix_marks(it.get('description') or '') != title else '',
                      'developer': it.get('developer') or ''},
         })
     return out

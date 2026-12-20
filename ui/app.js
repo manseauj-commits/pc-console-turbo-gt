@@ -108,9 +108,9 @@ function hue(name) {
 
 // ================================================================= glyphs & hints
 const GLYPHS = {
-  xbox: { a: ['A', 'xa'], b: ['B', 'xb'], x: ['X', 'xx'], y: ['Y', 'xy'], lb: ['LB', 'pill'], rb: ['RB', 'pill'], menu: ['☰', ''] },
-  ps: { a: ['✕', 'ps pa'], b: ['○', 'ps pb'], x: ['□', 'ps px'], y: ['△', 'ps py'], lb: ['L1', 'pill'], rb: ['R1', 'pill'], menu: ['☰', 'ps'] },
-  keyboard: { a: ['Enter', 'key'], b: ['Esc', 'key'], x: ['X', 'key'], y: ['F', 'key'], lb: ['Q', 'key'], rb: ['E', 'key'], menu: ['Tab', 'key'] },
+  xbox: { a: ['A', 'xa'], b: ['B', 'xb'], x: ['X', 'xx'], y: ['Y', 'xy'], lb: ['LB', 'pill'], rb: ['RB', 'pill'], lt: ['LT', 'pill'], rt: ['RT', 'pill'], menu: ['☰', ''] },
+  ps: { a: ['✕', 'ps pa'], b: ['○', 'ps pb'], x: ['□', 'ps px'], y: ['△', 'ps py'], lb: ['L1', 'pill'], rb: ['R1', 'pill'], lt: ['L2', 'pill'], rt: ['R2', 'pill'], menu: ['☰', 'ps'] },
+  keyboard: { a: ['Enter', 'key'], b: ['Esc', 'key'], x: ['X', 'key'], y: ['F', 'key'], lb: ['Q', 'key'], rb: ['E', 'key'], lt: ['Z', 'key'], rt: ['C', 'key'], menu: ['Tab', 'key'] },
 };
 function glyph(action) {
   const [label, cls] = GLYPHS[Input.device][action];
@@ -130,7 +130,7 @@ function renderHints() {
     if (S.view === 'library') list.splice(1, 0, ['b', 'Home']);
   }
   $('#hints').innerHTML = list.map(([a, t]) => `<span class="hint">${glyph(a)}${t}</span>`).join('');
-  document.querySelectorAll('.bumper').forEach(el => { el.innerHTML = glyph(el.dataset.act); });
+  document.querySelectorAll('.bumper, .trig').forEach(el => { el.innerHTML = glyph(el.dataset.act); });
 }
 Input.onDeviceChange(() => {
   renderHints();
@@ -232,29 +232,30 @@ function renderHomeGenres() {
   const genres = [['all', 'All games'], ...genreCounts(S.games).slice(0, 10).map(([g]) => [g, g])];
   if (!genres.some(([k]) => k === S.home.genre)) S.home.genre = 'all';
   S.home.genres = genres;
+  // the triggers (LT / RT) step through the genres; their glyphs sit at each end of the bar
   const bar = $('#home-genres');
-  bar.innerHTML = '';
+  bar.innerHTML = `<span class="trig" data-act="lt">${glyph('lt')}</span><div class="chips"></div><span class="trig" data-act="rt">${glyph('rt')}</span>`;
+  const chips = bar.querySelector('.chips');
+  let sel = null;
   genres.forEach(([key, label], i) => {
     const c = document.createElement('button');
-    c.className = 'chip' + (key === S.home.genre ? ' selected' : '') + (S.home.zone === 'genres' && key === S.home.genre ? ' focused' : '');
-    c.textContent = label;
-    bindPointer(c, () => setHomeGenre(i), () => { S.home.zone = 'row'; focusHome(S.home.index); renderHomeGenres(); });
-    bar.appendChild(c);
+    c.className = 'chip' + (key === S.home.genre ? ' selected' : '');
+    c.innerHTML = `<span class="t">${esc(label)}</span>`;
+    bindPointer(c, () => setHomeGenre(i), () => setHomeGenre(i));
+    chips.appendChild(c);
+    if (key === S.home.genre) sel = c;
   });
+  // keep the selected genre in view when the list is wider than the bar
+  if (sel) chips.scrollLeft = Math.max(0, sel.offsetLeft + sel.offsetWidth / 2 - chips.clientWidth / 2);
 }
 function setHomeGenre(i) {
   i = Math.max(0, Math.min(i, S.home.genres.length - 1));
   const key = S.home.genres[i][0];
-  S.home.zone = 'genres';
-  if (key !== S.home.genre) {
-    S.home.genre = key;
-    S.home.index = 0;
-    Sfx.play('move');
-    renderHome();
-  } else {
-    renderHomeGenres();
-    focusHome(S.home.index, true);
-  }
+  if (key === S.home.genre) return;
+  S.home.genre = key;
+  S.home.index = 0;
+  Sfx.play('tab');
+  renderHome();
 }
 function renderHome() {
   renderHomeGenres();
@@ -1110,16 +1111,13 @@ Input.on(action => {
 
   if (S.view === 'home') {
     const H = S.home;
-    if (H.zone === 'genres') {  // genre chips: moving left/right filters the row right away
+    if (action === 'lt' || action === 'rt') {  // triggers: previous / next genre, the row follows right away
       const gi = H.genres.findIndex(([k]) => k === H.genre);
-      if (action === 'left') setHomeGenre(gi - 1);
-      else if (action === 'right') setHomeGenre(gi + 1);
-      else if ((action === 'down' || action === 'a' || action === 'b') && H.items.length) { H.zone = 'row'; Sfx.play('move'); renderHomeGenres(); focusHome(H.index, true); }
+      setHomeGenre(gi + (action === 'rt' ? 1 : -1));
       return;
     }
     if (action === 'left') focusHome(H.index - 1);
     else if (action === 'right') focusHome(H.index + 1);
-    else if (action === 'up') { H.zone = 'genres'; Sfx.play('move'); renderHomeGenres(); focusHome(H.index, true); }
     else if (action === 'a') activate();
     else if (action === 'x' && currentGame()) gameOptions(currentGame());
     else if (action === 'y' && currentGame()) toggleFavorite(currentGame());

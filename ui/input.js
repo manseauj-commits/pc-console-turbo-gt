@@ -1,5 +1,5 @@
 // Unified input: gamepad + keyboard -> logical actions with console-style key repeat.
-// Actions: up down left right a b x y lb rb menu
+// Actions: up down left right a b x y lb rb lt rt menu
 const Input = (() => {
   const listeners = [];
   const DIRS = new Set(['up', 'down', 'left', 'right']);
@@ -24,6 +24,7 @@ const Input = (() => {
     Enter: 'a', ' ': 'a', Escape: 'b', Backspace: 'b',
     x: 'x', X: 'x', y: 'y', Y: 'y', f: 'y', F: 'y',
     q: 'lb', Q: 'lb', PageUp: 'lb', e: 'rb', E: 'rb', PageDown: 'rb',
+    z: 'lt', Z: 'lt', c: 'rt', C: 'rt',
     Tab: 'menu', m: 'menu', M: 'menu', F1: 'menu',
   };
   const TEXT_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'Tab']);
@@ -49,9 +50,10 @@ const Input = (() => {
       if (!pad || !pad.connected) continue;
       any = true;
       const b = i => !!(pad.buttons[i] && pad.buttons[i].pressed);
+      const t = i => !!(pad.buttons[i] && (pad.buttons[i].value > 0.5 || pad.buttons[i].pressed));  // analog triggers
       const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
       const s = {
-        a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5),
+        a: b(0), b: b(1), x: b(2), y: b(3), lb: b(4), rb: b(5), lt: t(6), rt: t(7),
         menu: b(9) || b(8),
         up: b(12) || ay < -DEADZONE, down: b(13) || ay > DEADZONE,
         left: b(14) || ax < -DEADZONE, right: b(15) || ax > DEADZONE,
@@ -74,7 +76,7 @@ const Input = (() => {
       return;
     }
     const state = readPads();
-    for (const action of ['up', 'down', 'left', 'right', 'a', 'b', 'x', 'y', 'lb', 'rb', 'menu']) {
+    for (const action of ['up', 'down', 'left', 'right', 'a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'menu']) {
       if (swallow) {
         if (state[action]) held[action] = { next: Infinity }; else delete held[action];
         continue;

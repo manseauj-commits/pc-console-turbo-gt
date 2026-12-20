@@ -8,7 +8,7 @@ A full-screen, controller-first launcher for PC games, built to feel like a cons
 - **Themes** (Menu → Theme): Turbo GT (the default), PS1 to PS5, Xbox, Xbox 360, Xbox One and Series X|S. Each theme has its own menu look, ambient music and boot screen, and these are original homages with no console logos or recorded sounds. The theme you choose stays until you change it.
 - A short boot screen with a jingle. Any button skips it, and it can be turned off.
 - Ambient menu music. It's generated live, needs no audio files, and pauses while a game runs. You can turn it on or off and set its volume.
-- **Home**: the focused game's large box art next to its title, description, genres, developer, release year, Metacritic score, playtime and difficulty. Every game runs along the bottom row, and the genre chips above that row filter it (press up to reach them). Details come from the Steam store or GOG and are cached in `ui/cache/meta.json`.
+- **Home**: the focused game's large box art next to its title, description, genres, developer, release year, Metacritic score, playtime and difficulty. Every game runs along the bottom row, and the genre chips above that row filter it: step through them with the triggers (LT/RT, L2/R2, or Z/C on a keyboard). Details come from the Steam store or GOG and are cached in `ui/cache/meta.json`.
 - **Library**: a full grid with filters for show (all, favorites, played, never played), genre, players, difficulty, rating, controller support and release decade, plus sorting. Press X to clear the filters.
 - **Difficulty**: no store publishes a difficulty, so you rate each game yourself (X → Difficulty: Easy, Normal, Hard or Brutal). Games that Steam lists with adjustable difficulty can be filtered too.
 - **Display switching**: Menu → Display lists your monitors and TVs by name and moves the launcher to the one you pick. It opens there next time too, or on the default display if that one is off.
@@ -43,6 +43,7 @@ For development, run `.venv\Scripts\python main.py --windowed --debug`. `--debug
 | Game options / clear filters | X | □ | X               |
 | Favorite      | Y     | △           | F                  |
 | Switch page (Home / Library / Game Management) | LB/RB | L1/R1 | Q / E |
+| Previous / next genre on Home | LT/RT | L2/R2 | Z / C |
 | Menu          | ☰ / View | Options  | Tab                |
 
 The mouse also works. The cursor hides itself when idle. The button prompts change to match the last controller you used.
