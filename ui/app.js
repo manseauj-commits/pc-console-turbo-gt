@@ -1,0 +1,1225 @@
+// PC Console Turbo GT UI
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const SOURCES = { steam: 'Steam', epic: 'Epic', gog: 'GOG', xbox: 'Xbox', custom: 'PC' };
+
+const S = {
+  games: [],
+  byId: {},
+  settings: { sounds: true },
+  view: 'home',
+  home: { index: 0, items: [], zone: 'row', genre: 'all', genres: [] },
+  lib: { zone: 'grid', index: 0, filterIndex: 0, f: {}, items: [], buttons: [] },
+  own: { state: 'idle', games: [], items: [], store: 'all', zone: 'list', index: 0, installing: 0 },
+  modal: null,          // { items, index, onBack }
+  launching: null,      // { id, at }
+};
+
+// ================================================================= API bridge
+let api = null;
+function whenApi() {
+  return new Promise(resolve => {
+    if (window.pywebview && window.pywebview.api) return resolve(window.pywebview.api);
+    window.addEventListener('pywebviewready', () => resolve(window.pywebview.api), { once: true });
+    // Opened in a normal browser for UI work: fall back to demo data.
+    setTimeout(() => { if (!window.pywebview) resolve(DemoApi); }, 1500);
+  });
+}
+
+const DemoApi = {
+  async get_library() {
+    const names = ['Starfall Odyssey', 'Neon Drift', 'Hollow Keep', 'Tiny Garden', 'Rogue Tide', 'Iron Valley', 'Skyline Rally', 'Mossy Caverns', 'Last Light', 'Paper Planes'];
+    const src = ['steam', 'epic', 'gog', 'custom'];
+    return { settings: { sounds: true }, games: names.map((n, i) => ({ id: 'demo:' + i, name: n, source: src[i % 4], art: {}, last_played: i < 3 ? Date.now() / 1000 - i * 90000 : 0, playtime: i * 4000, favorite: i === 2 })) };
+  },
+  async launch() { return { ok: true }; },
+  async set_favorite() { return true; }, async hide_game() { return true; }, async unhide_all() { return true; },
+  async set_setting() { return true; }, async power(a) { toast(`(demo) ${a}`); return true; },
+  async list_displays() { return [{ device: 'd1', name: 'Demo display', width: 1920, height: 1080, primary: true, current: true }]; },
+  async move_to_display() { return true; },
+  async find_games() { return [{ name: 'Demo Game', exe: 'C:\\Games\\Demo\\demo.exe', rel: 'Demo\\demo.exe' }]; },
+  async scan_folder() { return null; }, async browse_game() { return null; },
+  async add_games(e) { return e.length; }, async remove_custom() { return true; }, async set_difficulty() { return true; }, async set_elevated() { return { ok: true }; },
+  async get_owned() { return { ok: true, games: ['Cloud Harbor', 'Glass Moon', 'Rust Orchard'].map((n, i) => ({ id: 'own:' + i, name: n, portrait: null, wide: null, stores: [{ source: ['steam', 'epic', 'gog'][i], install: '' }] })) }; },
+  async install_owned() { return true; },
+  async get_stores() { return [{ id: 'steam', name: 'Steam', installed: true, on: true, scanned: true, owned: true, games: 6 }, { id: 'battlenet', name: 'Battle.net', installed: true, on: true, scanned: false, owned: false, games: 0 }, { id: 'ea', name: 'EA app', installed: false, on: true, scanned: false, owned: false, games: 0 }]; },
+  async set_store() { return true; }, async open_store() { return true; },
+};
+
+// Python pushes events here: art downloads, game start/exit.
+window.launcherEvent = (type, data) => {
+  if (type === 'art') {
+    const g = S.byId[data.id];
+    if (!g) return;
+    g.art = data.art;
+    document.querySelectorAll(`.tile[data-id="${CSS.escape(g.id)}"]`).forEach(el => paintTile(el, g));
+    if (currentGame() === g) showGame(g, true);
+  } else if (type === 'meta') {
+    const g = S.byId[data.id];
+    if (!g) return;
+    g.meta = data.meta;
+    if (currentGame() === g) showGame(g, true);
+  } else if (type === 'owned-meta') {
+    const g = S.own.games.find(x => x.id === data.id);
+    if (!g) return;
+    g.meta = data.meta;
+    const row = document.querySelector(`.own-row[data-id="${CSS.escape(g.id)}"]`);
+    if (row) paintOwnRow(row, g);
+  } else if (type === 'game-started') {
+    if (S.launching && S.launching.id === data.id) {
+      $('#launching').classList.add('running');
+      $('#launch-status').textContent = 'Playing';
+    }
+  } else if (type === 'game-exited') {
+    Object.assign(S.byId[data.id] || {}, data.game);
+    hideLaunching();
+    const g = S.byId[data.id];
+    if (g) {
+      const session = data.game.playtime - (g._ptBefore || 0);
+      if (session > 60) toast(`${g.name}: played ${fmtDuration(session)}`);
+    }
+    S.home.index = 0;
+    renderHome();
+    if (S.view === 'library') renderLibrary(true);
+  }
+};
+
+// ================================================================= formatting
+function fmtDuration(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  if (h) return m ? `${h}h ${m}m` : `${h}h`;
+  return `${Math.max(m, 1)}m`;
+}
+function fmtAgo(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000), now = new Date();
+  const days = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 86400000);
+  if (days <= 0) return 'Played today';
+  if (days === 1) return 'Played yesterday';
+  if (days < 7) return `Played ${days} days ago`;
+  return 'Played ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+}
+function hue(name) {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return h;
+}
+
+// ================================================================= glyphs & hints
+const GLYPHS = {
+  xbox: { a: ['A', 'xa'], b: ['B', 'xb'], x: ['X', 'xx'], y: ['Y', 'xy'], lb: ['LB', 'pill'], rb: ['RB', 'pill'], menu: ['☰', ''] },
+  ps: { a: ['✕', 'ps pa'], b: ['○', 'ps pb'], x: ['□', 'ps px'], y: ['△', 'ps py'], lb: ['L1', 'pill'], rb: ['R1', 'pill'], menu: ['☰', 'ps'] },
+  keyboard: { a: ['Enter', 'key'], b: ['Esc', 'key'], x: ['X', 'key'], y: ['F', 'key'], lb: ['Q', 'key'], rb: ['E', 'key'], menu: ['Tab', 'key'] },
+};
+function glyph(action) {
+  const [label, cls] = GLYPHS[Input.device][action];
+  return `<span class="glyph ${cls}">${label}</span>`;
+}
+function renderHints() {
+  let list;
+  if (S.modal) list = [['a', 'Select'], ['b', 'Back']];
+  else if (S.view === 'manage') list = S.own.zone === 'stores' ? [['a', 'Show'], ['y', 'Refresh'], ['b', 'Home'], ['menu', 'Menu']]
+    : [...(S.own.items.length ? [['a', 'Install']] : []), ['y', 'Refresh'], ['b', 'Home'], ['menu', 'Menu']];
+  else if (S.view === 'library' && S.lib.zone === 'filters') list = [['a', 'Change'], ...(LIB_FILTERS.some(filterActive) ? [['x', 'Clear filters']] : []), ['b', 'Home'], ['menu', 'Menu']];
+  else if (S.view === 'home' && S.home.zone === 'genres') list = [['a', 'Show games'], ['menu', 'Menu']];
+  else {
+    const g = currentGame();
+    if (!g) list = [['a', 'Open'], ['menu', 'Menu']];
+    else list = [['a', 'Play'], ['x', 'Options'], ['y', g.favorite ? 'Unfavorite' : 'Favorite'], ['menu', 'Menu']];
+    if (S.view === 'library') list.splice(1, 0, ['b', 'Home']);
+  }
+  $('#hints').innerHTML = list.map(([a, t]) => `<span class="hint">${glyph(a)}${t}</span>`).join('');
+  document.querySelectorAll('.bumper').forEach(el => { el.innerHTML = glyph(el.dataset.act); });
+}
+Input.onDeviceChange(() => {
+  renderHints();
+  if (S.view === 'home' && S.games.length) showGame(currentGame(), true);
+});
+
+// ================================================================= background
+let bgFront = 0, bgUrl = null, bgTimer = null;
+function setBackground(g) {
+  const art = (g && g.art) || {};
+  const url = art.hero || art.header || art.portrait || null;
+  const soft = !art.hero && !!url;
+  clearTimeout(bgTimer);
+  bgTimer = setTimeout(() => {
+    if (url === bgUrl) return;
+    bgUrl = url;
+    const layers = document.querySelectorAll('.bg-layer');
+    const next = layers[1 - bgFront], prev = layers[bgFront];
+    const apply = () => {
+      next.style.backgroundImage = url ? `url("${url}")` : '';
+      next.style.backgroundColor = url ? '' : `hsl(${g ? hue(g.name) : 220} 35% 14%)`;
+      next.classList.toggle('soft', soft);
+      next.classList.add('on');
+      prev.classList.remove('on');
+      bgFront = 1 - bgFront;
+    };
+    if (!url) return apply();
+    const img = new Image();
+    img.onload = img.onerror = apply;
+    img.src = url;
+  }, 140);
+}
+
+// ================================================================= tiles
+function paintTile(el, g) {
+  const art = g.art || {};
+  const img = art.portrait;
+  el.innerHTML =
+    (img ? `<div class="art" style="background-image:url('${img}')"></div>`
+         : `<div class="fallback" style="background:linear-gradient(160deg,hsl(${hue(g.name)} 45% 32%),hsl(${(hue(g.name) + 40) % 360} 50% 14%))">${esc(g.name)}</div>`) +
+    (g.favorite ? '<span class="star">★</span>' : '') +
+    `<span class="label">${esc(g.name)}</span>` +
+    (el.classList.contains('last-played') ? '<span class="caption">Last played</span>' : '');
+}
+function makeTile(g, onFocus, onActivate) {
+  const el = document.createElement('button');
+  el.className = 'tile';
+  el.dataset.id = g.id;
+  paintTile(el, g);
+  bindPointer(el, onFocus, onActivate);
+  return el;
+}
+// Only a real mouse movement may move focus: the cursor resting over a tile while
+// the page scrolls, re-renders or regains window focus must not steal it.
+let lastMouse = null, mouseMoved = false;
+window.addEventListener('mousemove', ev => {
+  mouseMoved = !!lastMouse && (ev.screenX !== lastMouse.x || ev.screenY !== lastMouse.y);
+  lastMouse = { x: ev.screenX, y: ev.screenY };
+}, true);
+function bindPointer(el, onFocus, onActivate) {
+  el.addEventListener('mousemove', () => {
+    if (mouseMoved && !el.classList.contains('focused')) onFocus();
+  });
+  el.addEventListener('click', () => { onFocus(); onActivate(); });
+}
+function scrollIntoViewIfNeeded(el, opts) {
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest', ...opts });
+}
+
+// ================================================================= game data helpers
+// Store genre names vary ("Role-playing (RPG)" vs "RPG"); fold them into one vocabulary.
+const GENRE_ALIASES = {
+  'role-playing (rpg)': 'RPG', 'role-playing': 'RPG', 'simulator': 'Simulation', 'massively multiplayer': 'MMO',
+  "hack and slash/beat 'em up": 'Hack and slash', 'shooter': 'Shooter', 'platform': 'Platformer',
+  'real time strategy (rts)': 'Strategy', 'turn-based strategy (tbs)': 'Strategy', 'tactical': 'Strategy',
+  'early access': null, 'free to play': null, 'free-to-play': null, 'utilities': null,
+};
+function genresOf(g) {
+  return [...new Set(((g.meta || {}).genres || [])
+    .map(x => { const k = x.toLowerCase(); return k in GENRE_ALIASES ? GENRE_ALIASES[k] : x; })
+    .filter(Boolean))];
+}
+function genreCounts(games) {
+  const c = {};
+  games.forEach(g => genresOf(g).forEach(x => { c[x] = (c[x] || 0) + 1; }));
+  return Object.entries(c).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+const feats = g => new Set((g.meta || {}).features || []);
+const DIFFICULTIES = [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard'], ['brutal', 'Brutal']];
+
+// ================================================================= HOME
+function homeOrder() {
+  const genre = S.home.genre;
+  return S.games
+    .filter(g => genre === 'all' || genresOf(g).includes(genre))
+    .sort((a, b) => (b.last_played - a.last_played) || (b.favorite - a.favorite) || a.name.localeCompare(b.name));
+}
+function renderHomeGenres() {
+  const genres = [['all', 'All games'], ...genreCounts(S.games).slice(0, 10).map(([g]) => [g, g])];
+  if (!genres.some(([k]) => k === S.home.genre)) S.home.genre = 'all';
+  S.home.genres = genres;
+  const bar = $('#home-genres');
+  bar.innerHTML = '';
+  genres.forEach(([key, label], i) => {
+    const c = document.createElement('button');
+    c.className = 'chip' + (key === S.home.genre ? ' selected' : '') + (S.home.zone === 'genres' && key === S.home.genre ? ' focused' : '');
+    c.textContent = label;
+    bindPointer(c, () => setHomeGenre(i), () => { S.home.zone = 'row'; focusHome(S.home.index); renderHomeGenres(); });
+    bar.appendChild(c);
+  });
+}
+function setHomeGenre(i) {
+  i = Math.max(0, Math.min(i, S.home.genres.length - 1));
+  const key = S.home.genres[i][0];
+  S.home.zone = 'genres';
+  if (key !== S.home.genre) {
+    S.home.genre = key;
+    S.home.index = 0;
+    Sfx.play('move');
+    renderHome();
+  } else {
+    renderHomeGenres();
+    focusHome(S.home.index, true);
+  }
+}
+function renderHome() {
+  renderHomeGenres();
+  const row = $('#home-row');
+  row.innerHTML = '';
+  S.home.items = homeOrder();
+  S.home.items.forEach((g, i) => row.appendChild(makeTile(g, () => { S.home.zone = 'row'; renderHomeGenres(); focusHome(i); }, () => activate())));
+  // The most recently played game leads the row: set it apart with a divider and a caption.
+  const first = row.firstElementChild;
+  if (first && S.home.items[0].last_played) {
+    first.classList.add('last-played');
+    paintTile(first, S.home.items[0]);
+  }
+  row.scrollLeft = 0;
+  focusHome(Math.min(S.home.index, S.home.items.length - 1), true);
+}
+function focusHome(i, silent) {
+  const tiles = $('#home-row').children;
+  if (!tiles.length) { showGame(null); renderHints(); return; }
+  i = Math.max(0, Math.min(i, tiles.length - 1));
+  if (i !== S.home.index && !silent) Sfx.play('move');
+  S.home.index = i;
+  [...tiles].forEach((t, j) => t.classList.toggle('focused', S.home.zone === 'row' && j === i));
+  scrollIntoViewIfNeeded(tiles[i]);
+  showGame(S.home.items[i] || null);
+  renderHints();
+}
+const TAG_ICONS = {
+  controller: '<svg viewBox="0 0 24 24"><path d="M7.5 7h9a5 5 0 0 1 4.9 6l-.8 3.9a2.5 2.5 0 0 1-4.3 1.2L14 16h-4l-2.3 2.1a2.5 2.5 0 0 1-4.3-1.2L2.6 13a5 5 0 0 1 4.9-6Zm.5 3v1.5H6.5v1H8V14h1v-1.5h1.5v-1H9V10H8Zm8 .2a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8Z"/></svg>',
+  people: '<svg viewBox="0 0 24 24"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm7.5 0a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4ZM9 13c-3.3 0-7 1.7-7 4.2V20h14v-2.8C16 14.7 12.3 13 9 13Zm7.5 0c-.5 0-1 0-1.5.1 1.2.9 2 2.2 2 4.1V20h5v-2.5c0-2.4-3-4.5-5.5-4.5Z"/></svg>',
+  person: '<svg viewBox="0 0 24 24"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-3.8 0-8 2-8 4.8V21h16v-2.2C20 16 15.8 14 12 14Z"/></svg>',
+  screen: '<svg viewBox="0 0 24 24"><path d="M3 5h18v12H3zm2 2v8h6V7zm8 0v8h6V7zM8 19h8v2H8z"/></svg>',
+  dial: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 2a7 7 0 0 1 6.9 6h-2.1a5 5 0 0 0-3.8-3.9V5.1Zm-1 0v2.1A5 5 0 0 0 7.2 11H5.1A7 7 0 0 1 11 5Zm1 4.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z"/></svg>',
+};
+function tagIcon(f) {
+  if (/controller/i.test(f)) return TAG_ICONS.controller;
+  if (/split/i.test(f)) return TAG_ICONS.screen;
+  if (/difficulty/i.test(f)) return TAG_ICONS.dial;
+  if (/single/i.test(f)) return TAG_ICONS.person;
+  return TAG_ICONS.people;
+}
+
+let heroId = null;
+function showGame(g, force) {
+  if (S.view !== 'home') { setBackground(g); return; }
+  const id = g ? g.id : '__all';
+  if (id === heroId && !force) return;
+  const changed = id !== heroId;
+  heroId = id;
+  const box = $('#hero-box'), source = $('#hero-source'), title = $('#hero-title'), desc = $('#hero-desc');
+  const facts = $('#hero-facts'), tags = $('#hero-tags'), actions = $('#hero-actions');
+
+  if (!g) {
+    box.className = 'all';
+    box.style.backgroundImage = '';
+    box.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>';
+    source.innerHTML = '';
+    title.textContent = 'Your library';
+    const stores = [...new Set(S.games.map(x => SOURCES[x.source]))].join(', ');
+    desc.textContent = `Everything installed on this PC from ${stores}.`;
+    const total = S.games.reduce((s, x) => s + (x.playtime || 0), 0);
+    facts.innerHTML = fact('Games', S.games.length) + fact('Favorites', S.games.filter(x => x.favorite).length) +
+      (total > 60 ? fact('Total time played', fmtDuration(total)) : '');
+    tags.innerHTML = '';
+    actions.innerHTML = `<span class="btn">${glyph('a')}Browse all</span>`;
+  } else {
+    const art = g.art || {}, m = g.meta || {};
+    box.className = '';
+    box.style.backgroundImage = art.portrait ? `url("${art.portrait}")` : '';
+    box.innerHTML = art.portrait ? '' :
+      `<div class="fallback" style="background:linear-gradient(160deg,hsl(${hue(g.name)} 45% 32%),hsl(${(hue(g.name) + 40) % 360} 50% 14%))">${esc(g.name)}</div>`;
+    const diff = DIFFICULTIES.find(([k]) => k === g.difficulty);
+    source.innerHTML = genresOf(g).slice(0, 3).map(x => `<span class="pill">${esc(x)}</span>`).join('') +
+      (diff ? `<span class="pill diff">${diff[1]}</span>` : '') +
+      (g.favorite ? '<span class="fav">★ Favorite</span>' : '');
+    title.textContent = g.name.replace(/[™®]/g, '');
+    desc.textContent = m.description || '';
+    let f = '';
+    if (m.genres && m.genres.length) f += fact('Genre', m.genres.slice(0, 2).join(' · '));
+    if (m.developer) f += fact('Developer', m.developer);
+    if (m.year) f += fact('Released', m.year);
+    if (m.metacritic) f += fact('Metacritic', `<span class="score ${m.metacritic >= 75 ? '' : m.metacritic >= 50 ? 'mid' : 'low'}">${m.metacritic}</span>`, true);
+    f += fact('Time played', g.playtime > 60 ? fmtDuration(g.playtime) : 'Not yet');
+    if (g.last_played) f += fact('Last played', fmtAgo(g.last_played).replace(/^Played /, ''));
+    facts.innerHTML = f;
+    tags.innerHTML = (m.features || []).map(x => `<span class="tag">${tagIcon(x)}${esc(x)}</span>`).join('');
+    actions.innerHTML = `<span class="btn">${glyph('a')}Play</span><span class="btn ghost">${glyph('x')}Options</span>`;
+  }
+  if (changed) {
+    const hero = $('#hero');
+    hero.classList.remove('swap'); void hero.offsetWidth; hero.classList.add('swap');
+  }
+  setBackground(g);
+  fitHero();
+}
+// Long titles: shrink the heading until it sits on two lines and the whole details column fits
+// the space beside the box art, rather than letting it wrap further and spill off the screen.
+function fitHero() {
+  const info = $('#hero-info'), title = $('#hero-title');
+  info.classList.remove('tight', 'tighter');
+  title.style.fontSize = '';
+  const base = parseFloat(getComputedStyle(title).fontSize);
+  const lines = () => Math.round(title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight));
+  const kids = [...info.children].filter(k => k.offsetHeight);
+  const overflows = () => kids[kids.length - 1].getBoundingClientRect().bottom - kids[0].getBoundingClientRect().top > info.clientHeight + 1;
+  let size = base;
+  while ((lines() > 2 || overflows()) && size > base * 0.55) {
+    size -= base * 0.05;
+    title.style.fontSize = size + 'px';
+  }
+  if (overflows()) info.classList.add('tight');
+  if (overflows()) info.classList.add('tighter');
+}
+addEventListener('resize', () => { clearTimeout(fitHero.t); fitHero.t = setTimeout(fitHero, 150); });
+function fact(label, value, html) {
+  return `<div><dt>${label}</dt><dd>${html ? value : esc(value)}</dd></div>`;
+}
+
+// ================================================================= LIBRARY
+// Each filter: options() -> [[value, label]], test(game, value). The first option means "no filter".
+const decade = g => { const y = parseInt((g.meta || {}).year, 10); return y ? Math.floor(y / 10) * 10 : null; };
+const LIB_FILTERS = [
+  { id: 'show', label: 'Show',
+    options: () => [['all', 'All games'], ['fav', 'Favorites'], ['recent', 'Played'], ['unplayed', 'Never played']],
+    test: (g, v) => v === 'fav' ? g.favorite : v === 'recent' ? g.last_played > 0 : !g.last_played },
+  { id: 'genre', label: 'Genre',
+    options: () => [['any', 'Any genre'], ...genreCounts(S.games).map(([x]) => [x, x])],
+    test: (g, v) => genresOf(g).includes(v) },
+  { id: 'players', label: 'Players',
+    options: () => [['any', 'Any'], ['single', 'Single-player'], ['multi', 'Multiplayer'], ['coop', 'Co-op (any)'], ['couch', 'Local co-op / split screen']],
+    test: (g, v) => {
+      const f = feats(g);
+      if (v === 'single') return f.has('Single-player');
+      if (v === 'multi') return f.has('Multiplayer');
+      if (v === 'coop') return [...f].some(x => /co-op/i.test(x));
+      return f.has('Local co-op') || f.has('Split screen');
+    } },
+  { id: 'difficulty', label: 'Difficulty',
+    options: () => [['any', 'Any'], ['adjustable', 'Adjustable difficulty'], ...DIFFICULTIES.map(([k, l]) => [k, `${l} (your rating)`])],
+    test: (g, v) => v === 'adjustable' ? feats(g).has('Adjustable difficulty') : g.difficulty === v },
+  { id: 'rating', label: 'Rating',
+    options: () => [['any', 'Any'], ['90', 'Metacritic 90+'], ['80', 'Metacritic 80+'], ['70', 'Metacritic 70+'], ['unrated', 'No score']],
+    test: (g, v) => { const m = (g.meta || {}).metacritic; return v === 'unrated' ? !m : m >= +v; } },
+  { id: 'controller', label: 'Controller',
+    options: () => [['any', 'Any'], ['full', 'Full support'], ['some', 'Full or partial']],
+    test: (g, v) => { const f = feats(g); return f.has('Full controller support') || (v === 'some' && f.has('Partial controller support')); } },
+  { id: 'era', label: 'Released',
+    options: () => [['any', 'Any year'], ...[...new Set(S.games.map(decade).filter(Boolean))].sort((a, b) => b - a).map(d => [String(d), `${d}s`])],
+    test: (g, v) => String(decade(g)) === v },
+  { id: 'sort', label: 'Sort', sort: true,
+    options: () => [['az', 'A–Z'], ['recent', 'Recently played'], ['playtime', 'Most played'], ['rating', 'Highest rated'], ['newest', 'Newest'], ['oldest', 'Oldest']] },
+];
+const SORTS = {
+  az: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+  recent: (a, b) => (b.last_played - a.last_played) || SORTS.az(a, b),
+  playtime: (a, b) => (b.playtime - a.playtime) || SORTS.az(a, b),
+  rating: (a, b) => (((b.meta || {}).metacritic || 0) - ((a.meta || {}).metacritic || 0)) || SORTS.az(a, b),
+  newest: (a, b) => ((+(b.meta || {}).year || 0) - (+(a.meta || {}).year || 0)) || SORTS.az(a, b),
+  oldest: (a, b) => ((+(a.meta || {}).year || 9999) - (+(b.meta || {}).year || 9999)) || SORTS.az(a, b),
+};
+const filterDefault = f => f.options()[0][0];
+const filterValue = f => S.lib.f[f.id] ?? filterDefault(f);
+const filterActive = f => !f.sort && filterValue(f) !== filterDefault(f);
+
+function libItems(except) {
+  const active = LIB_FILTERS.filter(f => f !== except && filterActive(f));
+  const list = S.games.filter(g => active.every(f => f.test(g, filterValue(f))));
+  return list.sort(SORTS[S.lib.f.sort || 'az']);
+}
+function renderLibrary(keepFocus) {
+  const fwrap = $('#filters');
+  fwrap.innerHTML = '';
+  const anyActive = LIB_FILTERS.some(filterActive);
+  S.lib.buttons = [...LIB_FILTERS.map(f => ({ filter: f })), ...(anyActive ? [{ clear: true }] : [])];
+  S.lib.buttons.forEach((b, i) => {
+    const c = document.createElement('button');
+    if (b.clear) {
+      c.className = 'chip clear';
+      c.textContent = 'Clear filters';
+    } else {
+      const f = b.filter, v = filterValue(f);
+      const label = (f.options().find(([k]) => k === v) || [, v])[1];
+      c.className = 'chip fbtn' + (filterActive(b.filter) ? ' selected' : '');
+      c.innerHTML = `<span class="k">${f.label}</span>${filterActive(f) || f.sort ? `<span class="v">${esc(label)}</span>` : ''}<span class="caret">▾</span>`;
+    }
+    bindPointer(c, () => focusLib('filters', i), () => openFilter(i));
+    fwrap.appendChild(c);
+  });
+  const prevId = keepFocus && S.lib.items[S.lib.index] && S.lib.items[S.lib.index].id;
+  S.lib.items = libItems();
+  $('#lib-count').textContent = S.lib.items.length;
+  const grid = $('#grid');
+  grid.innerHTML = '';
+  S.lib.items.forEach((g, i) => grid.appendChild(makeTile(g, () => focusLib('grid', i), () => activate())));
+  if (!S.lib.items.length) grid.innerHTML = '<p class="nomatch">No games match these filters.</p>';
+  const idx = prevId ? S.lib.items.findIndex(g => g.id === prevId) : 0;
+  focusLib(S.lib.zone, S.lib.zone === 'filters' ? S.lib.filterIndex : Math.max(idx, 0), true);
+}
+function openFilter(i) {
+  const b = S.lib.buttons[i];
+  if (!b) return;
+  if (b.clear) { clearFilters(); return; }
+  const f = b.filter, current = filterValue(f);
+  const pool = f.sort ? null : libItems(f);  // counts reflect the other active filters
+  const items = f.options().map(([value, label], j) => ({
+    label, sub: (value === current ? '● ' : '') + (pool && j > 0 ? String(pool.filter(g => f.test(g, value)).length) : ''),
+    action: () => {
+      S.lib.f[f.id] = value;
+      S.lib.index = 0;
+      renderLibrary();
+      $('#grid-wrap').scrollTop = 0;
+    },
+  }));
+  openModal(f.label, f.id === 'difficulty' ? 'No store publishes difficulty ratings. Rate games yourself from their Options (X) menu.' : '', items, { wide: items.length > 8 });
+  S.modal.index = Math.max(0, f.options().findIndex(([k]) => k === current));
+  renderModal();
+}
+function clearFilters() {
+  const sort = S.lib.f.sort;
+  S.lib.f = sort ? { sort } : {};
+  S.lib.filterIndex = 0;
+  Sfx.play('back');
+  renderLibrary();
+}
+function focusLib(zone, i, silent) {
+  const chips = $('#filters').children, tiles = $('#grid').querySelectorAll('.tile');
+  if (zone === 'grid' && !tiles.length) zone = 'filters';
+  const list = zone === 'filters' ? chips : tiles;
+  i = Math.max(0, Math.min(i, list.length - 1));
+  const changed = zone !== S.lib.zone || i !== (zone === 'filters' ? S.lib.filterIndex : S.lib.index);
+  if (changed && !silent) Sfx.play('move');
+  S.lib.zone = zone;
+  if (zone === 'filters') S.lib.filterIndex = i; else S.lib.index = i;
+  [...chips].forEach((c, j) => c.classList.toggle('focused', zone === 'filters' && j === i));
+  [...tiles].forEach((t, j) => t.classList.toggle('focused', zone === 'grid' && j === i));
+  if (zone === 'grid') scrollIntoViewIfNeeded(tiles[i], { block: 'nearest' });
+  setBackground(currentGame() || S.lib.items[0]);
+  renderHints();
+}
+function gridColumns() {
+  const tiles = $('#grid').querySelectorAll('.tile');
+  if (!tiles.length) return 1;
+  const top = tiles[0].offsetTop;
+  let n = 0;
+  while (n < tiles.length && tiles[n].offsetTop === top) n++;
+  return n;
+}
+
+// ================================================================= game management: owned, not installed
+const STORE_ORDER = ['steam', 'epic', 'gog'];
+async function openManage(refresh) {
+  const O = S.own;
+  if (O.state === 'loading') return;
+  if (O.state === 'ready' && !refresh) { renderManage(true); return; }
+  O.state = 'loading';
+  renderManage();
+  const res = await api.get_owned();
+  O.games = (res && res.games) || [];
+  O.state = res && res.ok ? 'ready' : 'error';
+  O.zone = 'list';  // while loading there were no rows, so focus sat on the store chips
+  O.error = res && res.error;
+  renderManage(true);
+  if (refresh) toast(`Found ${O.games.length} games you own but haven't installed`);
+}
+function renderManage(keepFocus) {
+  const O = S.own;
+  const counts = {};
+  O.games.forEach(g => g.stores.forEach(st => { counts[st.source] = (counts[st.source] || 0) + 1; }));
+  O.stores = [['all', 'All stores', O.games.length], ...STORE_ORDER.filter(k => counts[k]).map(k => [k, SOURCES[k], counts[k]])];
+  if (!O.stores.some(([k]) => k === O.store)) O.store = 'all';
+  $('#own-stores').innerHTML = '';
+  O.stores.forEach(([k, label, n], i) => {
+    const c = document.createElement('button');
+    c.className = 'chip' + (k === O.store ? ' selected' : '');
+    c.innerHTML = `${esc(label)} <span class="n">${n}</span>`;
+    bindPointer(c, () => focusManage('stores', i), () => { setOwnStore(i); });
+    $('#own-stores').appendChild(c);
+  });
+  const prevId = keepFocus && O.items[O.index] && O.items[O.index].id;
+  O.items = O.games.filter(g => O.store === 'all' || g.stores.some(st => st.source === O.store));
+  $('#own-count').textContent = O.state === 'ready' ? O.items.length : '';
+  const list = $('#own-list');
+  list.innerHTML = '';
+  if (O.state === 'loading') list.innerHTML = '<p class="own-note">Looking through your Steam, Epic and GOG libraries…</p>';
+  else if (O.state === 'error') list.innerHTML = `<p class="own-note">Couldn't read your store libraries${O.error ? ': ' + esc(O.error) : ''}.</p>`;
+  else if (!O.items.length) list.innerHTML = '<p class="own-note">Everything you own is already installed.</p>';
+  O.items.forEach((g, i) => {
+    const row = document.createElement('div');
+    row.className = 'own-row';
+    row.dataset.id = g.id;
+    paintOwnRow(row, g);
+    bindPointer(row, () => focusManage('list', i), () => installOwned(g));
+    list.appendChild(row);
+  });
+  if (O.state === 'ready') {
+    const note = document.createElement('p');
+    note.className = 'own-note small';
+    note.textContent = 'The Xbox app, Battle.net, EA app and Ubisoft Connect keep their owned-games lists online only, so their games can\'t be listed here.';
+    list.appendChild(note);
+  }
+  const idx = prevId ? O.items.findIndex(g => g.id === prevId) : -1;
+  focusManage(O.items.length ? O.zone : 'stores', O.zone === 'stores' ? O.stores.findIndex(([k]) => k === O.store) : Math.max(idx, keepFocus ? Math.min(O.index, O.items.length - 1) : 0), true);
+}
+function paintOwnRow(row, g) {
+  const m = g.meta || {};
+  const fallback = `background:linear-gradient(160deg,hsl(${hue(g.name)} 45% 32%),hsl(${(hue(g.name) + 40) % 360} 50% 14%))`;
+  // one line of facts: store, genres, year, critic score, how you play it
+  const facts = [];
+  const genres = genresOf(g).slice(0, 2);
+  if (genres.length) facts.push(esc(genres.join(' · ')));
+  if (m.year) facts.push(esc(m.year));
+  if (m.metacritic) facts.push(`<span class="feat">Metacritic <span class="score ${m.metacritic >= 75 ? '' : m.metacritic >= 50 ? 'mid' : 'low'}">${m.metacritic}</span></span>`);
+  (m.features || []).forEach(f => facts.push(`<span class="feat">${tagIcon(f)}${esc(f)}</span>`));
+  row.innerHTML =
+    `<div class="own-art" style="${fallback}">${g.portrait ? `<img src="${esc(g.portrait)}" loading="lazy" onerror="this.remove()">` : ''}</div>` +
+    `<div class="own-info"><div class="own-name">${esc(g.name)}</div>` +
+    (m.description ? `<div class="own-desc">${esc(m.description)}</div>` : '') +
+    `<div class="own-facts">${g.stores.map(st => `<span class="pill src-${st.source}">${SOURCES[st.source]}</span>`).join('')}` +
+    facts.map(f => `<span class="dot">·</span>${f}`).join('') + `</div></div>` +
+    `<div class="own-go">${glyph('a')}Install</div>`;
+}
+function focusManage(zone, i, silent) {
+  const O = S.own, chips = $('#own-stores').children, rows = $('#own-list').querySelectorAll('.own-row');
+  if (zone === 'list' && !rows.length) zone = 'stores';
+  const list = zone === 'stores' ? chips : rows;
+  i = Math.max(0, Math.min(i, list.length - 1));
+  const changed = zone !== O.zone || i !== (zone === 'stores' ? O.chipIndex : O.index);
+  if (changed && !silent) Sfx.play('move');
+  O.zone = zone;
+  if (zone === 'stores') O.chipIndex = i; else O.index = i;
+  [...chips].forEach((c, j) => c.classList.toggle('focused', zone === 'stores' && j === i));
+  [...rows].forEach((r, j) => r.classList.toggle('focused', zone === 'list' && j === i));
+  if (zone === 'list' && rows[i]) scrollIntoViewIfNeeded(rows[i], { block: 'nearest' });
+  const g = O.items[zone === 'list' ? i : 0];
+  setBackground(g ? { name: g.name, art: { hero: g.wide || undefined, portrait: g.portrait || undefined } } : null);
+  renderHints();
+}
+function setOwnStore(i) {
+  const O = S.own, st = O.stores[i];
+  if (!st || st[0] === O.store) return;
+  O.store = st[0];
+  O.index = 0;
+  Sfx.play('move');
+  renderManage();
+  focusManage('stores', i, true);
+  $('#own-wrap').scrollTop = 0;
+}
+function installOwned(g) {
+  if (g.stores.length === 1) return startInstall(g, g.stores[0]);
+  openModal(`Install ${g.name}`, 'You own this game in more than one store. Install it from:',
+    g.stores.map(st => ({ label: SOURCES[st.source], action: () => startInstall(g, st) })));
+}
+async function startInstall(g, st) {
+  Sfx.play('select');
+  toast(`Opening ${SOURCES[st.source]} to install ${g.name}…`);
+  const ok = await api.install_owned(st.install);
+  if (!ok) { Sfx.play('error'); toast(`Couldn't open ${SOURCES[st.source]}. Is it installed?`); return; }
+  S.own.installing = Date.now();
+}
+// Back from the store app: pick up anything that finished installing.
+window.addEventListener('focus', async () => {
+  if (!S.own.installing || Date.now() - S.own.installing < 5000) return;
+  await loadLibrary();
+  if (S.view === 'manage') openManage(true);
+  else S.own.state = 'idle';
+});
+function manageInput(action) {
+  const O = S.own;
+  if (action === 'b') { Sfx.play('back'); setView('home'); return; }
+  if (action === 'y') { Sfx.play('select'); openManage(true); return; }
+  if (O.zone === 'stores') {
+    if (action === 'left') setOwnStore(O.chipIndex - 1);
+    else if (action === 'right') setOwnStore(O.chipIndex + 1);
+    else if ((action === 'down' || action === 'a') && O.items.length) focusManage('list', 0);
+    return;
+  }
+  if (action === 'up') { if (O.index === 0) focusManage('stores', O.stores.findIndex(([k]) => k === O.store)); else focusManage('list', O.index - 1); }
+  else if (action === 'down') focusManage('list', O.index + 1);
+  else if (action === 'a' && O.items[O.index]) installOwned(O.items[O.index]);
+}
+
+// ================================================================= views
+function setView(v) {
+  if (v === S.view) return;
+  S.view = v;
+  document.body.dataset.view = v;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === v));
+  $('#view-home').classList.toggle('active', v === 'home');
+  $('#view-library').classList.toggle('active', v === 'library');
+  $('#view-manage').classList.toggle('active', v === 'manage');
+  if (v === 'library') { S.lib.zone = 'grid'; renderLibrary(true); }
+  else if (v === 'manage') openManage();
+  else { heroId = null; focusHome(S.home.index, true); }
+  renderHints();
+}
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => { Sfx.play('tab'); setView(t.dataset.view); }));
+
+function currentGame() {
+  if (S.view === 'home') return S.home.items[S.home.index] || null;
+  if (S.view === 'manage') return null;
+  if (S.lib.zone === 'grid') return S.lib.items[S.lib.index] || null;
+  return null;
+}
+
+// ================================================================= actions
+function activate() {
+  if (S.view === 'library' && S.lib.zone === 'filters') { openFilter(S.lib.filterIndex); return; }
+  if (S.view === 'home' && S.home.zone === 'genres') { S.home.zone = 'row'; renderHomeGenres(); focusHome(S.home.index); return; }
+  const g = currentGame();
+  if (g) launch(g);
+}
+
+async function launch(g) {
+  Sfx.play('launch');
+  Music.stop(1.2);
+  showLaunching(g);
+  g._ptBefore = g.playtime;
+  const res = await api.launch(g.id);
+  if (!res || !res.ok) {
+    hideLaunching();
+    Sfx.play('error');
+    toast(`Couldn't start ${g.name}${res && res.error ? ': ' + res.error : ''}`);
+    return;
+  }
+  g.last_played = Date.now() / 1000;
+}
+
+function showLaunching(g) {
+  S.launching = { id: g.id, at: Date.now() };
+  const art = g.art || {};
+  const el = $('#launching');
+  el.classList.remove('running');
+  el.querySelector('.launch-bg').style.backgroundImage = art.hero || art.header || art.portrait ? `url("${art.hero || art.header || art.portrait}")` : '';
+  $('#launch-brand').innerHTML = art.logo ? `<img src="${art.logo}">` : `<h1>${esc(g.name)}</h1>`;
+  $('#launch-status').textContent = `Starting ${g.name}`;
+  el.hidden = false;
+}
+function hideLaunching() {
+  S.launching = null;
+  $('#launching').hidden = true;
+  if (S.settings.music) Music.start();
+}
+// When the user comes back to the launcher (game closed or alt-tabbed), clear the splash.
+window.addEventListener('focus', () => {
+  if (S.launching && Date.now() - S.launching.at > 4000) hideLaunching();
+});
+
+async function toggleFavorite(g) {
+  g.favorite = !g.favorite;
+  Sfx.play('select');
+  await api.set_favorite(g.id, g.favorite);
+  document.querySelectorAll(`.tile[data-id="${CSS.escape(g.id)}"]`).forEach(el => paintTile(el, g));
+  if (S.view === 'home') showGame(g, true);
+  else if (filterActive(LIB_FILTERS[0])) renderLibrary(true);
+  toast(g.favorite ? `Added ${g.name} to favorites` : `Removed ${g.name} from favorites`);
+  renderHints();
+}
+
+function dropGame(g) {
+  S.games = S.games.filter(x => x !== g);
+  delete S.byId[g.id];
+  renderHome();
+  if (S.view === 'library') renderLibrary(true);
+}
+function gameOptions(g) {
+  const items = [
+    { label: 'Play', action: () => launch(g) },
+    { label: g.favorite ? 'Remove from favorites' : 'Add to favorites', action: () => toggleFavorite(g) },
+    { label: 'Difficulty', sub: ((DIFFICULTIES.find(([k]) => k === g.difficulty) || [])[1] || 'Not rated') + '  ›', action: () => difficultyMenu(g) },
+  ];
+  if (g.can_elevate) {
+    items.push({ label: 'Always allow admin rights', sub: g.elevated ? 'On' : 'Off', action: () => toggleElevated(g) });
+  }
+  if (g.source === 'custom') {
+    items.push({ label: 'Remove from launcher', sub: 'Added by you', action: async () => {
+      await api.remove_custom(g.id);
+      dropGame(g);
+      toast(`${g.name} removed`);
+    } });
+  } else {
+    items.push({ label: 'Hide from launcher', sub: 'Undo from the menu', action: async () => {
+      await api.hide_game(g.id);
+      dropGame(g);
+      toast(`${g.name} hidden`);
+    } });
+  }
+  openModal(g.name, '', items);
+}
+
+// Games that ask "Do you want to allow this app to make changes?" on every start. Windows won't let
+// anything answer that prompt for the user, but it does allow a one-time approval (see launcher/elevate.py).
+function toggleElevated(g) {
+  const on = !g.elevated;
+  openModal(on ? 'Always allow admin rights?' : 'Stop allowing admin rights?',
+    on ? `${g.name} will start with admin rights, without the Windows "make changes" prompt. Windows asks you one last time to approve this. Use a mouse, or press Alt+Y on a keyboard.`
+       : `${g.name} will start normally again, and Windows may show its prompt when the game asks for admin rights.`,
+    [
+      { label: on ? 'Turn on' : 'Turn off', primary: true, action: async () => {
+        toast('Waiting for the Windows prompt…');
+        const res = await api.set_elevated(g.id, on);
+        if (res && res.ok) {
+          g.elevated = on;
+          Sfx.play('select');
+          toast(on ? `${g.name} will start without the prompt` : `${g.name} will start normally`);
+        } else {
+          Sfx.play('error');
+          toast(`Not changed${res && res.error ? ': ' + res.error : ''}`);
+        }
+      } },
+      { label: 'Cancel', action: () => {} },
+    ]);
+}
+
+function difficultyMenu(g) {
+  const choices = [...DIFFICULTIES, ['', 'Not rated']];
+  openModal(`How hard is ${g.name}?`, 'Your own rating. Use it to filter the Library.', choices.map(([k, label]) => ({
+    label, sub: (g.difficulty || '') === k ? '●' : '',
+    action: async () => {
+      g.difficulty = k || null;
+      await api.set_difficulty(g.id, k || null);
+      showGame(g, true);
+      if (S.view === 'library') renderLibrary(true);
+    },
+  })));
+  S.modal.index = Math.max(0, choices.findIndex(([k]) => k === (g.difficulty || '')));
+  renderModal();
+}
+
+// ================================================================= adding games
+function addGamesMenu(back) {
+  openModal('Add games', 'Store games (Steam, Epic, GOG, Xbox app) show up on their own. Use these for everything else.', [
+    { label: 'Find games on this PC', detail: 'Looks in Games, Blizzard, Rockstar, EA and similar folders on every drive', action: findGames },
+    { label: 'Scan a folder…', detail: 'Pick a folder that holds your games', action: scanFolder },
+    { label: 'Browse for a game…', detail: 'Pick a program (.exe) or shortcut', action: browseGame },
+  ], { wide: true, back });
+}
+
+async function findGames() {
+  toast('Searching for games…');
+  showPickList(await api.find_games(), 'on this PC');
+}
+async function scanFolder() {
+  const found = await api.scan_folder();
+  if (found === null) return;  // dialog cancelled
+  showPickList(found, 'in that folder');
+}
+
+function showPickList(found, where) {
+  if (!found || !found.length) {
+    Sfx.play('error');
+    toast(`No new games found ${where}`);
+    return;
+  }
+  const addItem = { label: '', primary: true, action: async () => {
+    const chosen = items.filter(it => it.check && it.checked).map(it => it.entry);
+    if (!chosen.length) return;
+    await addAndReload(chosen);
+  } };
+  const items = [addItem, ...found.map(c => ({ label: c.name, detail: c.rel || c.exe, check: true, checked: true, entry: c }))];
+  const updateCount = () => {
+    const n = items.filter(it => it.check && it.checked).length;
+    addItem.label = n ? `Add ${n} game${n === 1 ? '' : 's'}` : 'Nothing selected';
+  };
+  updateCount();
+  openModal(`Found ${found.length} game${found.length === 1 ? '' : 's'}`,
+    'Untick anything that isn\'t a game, then add the rest.', items, { wide: true });
+  S.modal.onChange = updateCount;
+}
+
+async function browseGame() {
+  const entry = await api.browse_game();
+  if (!entry) return;
+  const nameItem = { input: true, label: 'Name', value: entry.name, placeholder: 'Game name' };
+  openModal('Add a game', entry.exe || entry.uri, [
+    nameItem,
+    { label: 'Add to library', primary: true, action: async () => {
+        const name = (nameItem.value || '').trim();
+        if (!name) { Sfx.play('error'); toast('Give the game a name first'); return; }
+        await addAndReload([Object.assign({}, entry, { name })]);
+      } },
+    { label: 'Cancel', action: () => {} },
+  ], { wide: true });
+  S.modal.index = 1;
+  renderModal();
+}
+
+async function addAndReload(entries) {
+  const added = await api.add_games(entries);
+  await loadLibrary();
+  Sfx.play('select');
+  toast(added ? `Added ${added} game${added === 1 ? '' : 's'}. Fetching artwork…` : 'Those games are already in your library');
+}
+
+const onOff = v => (v ? 'On' : 'Off');
+function toggleSetting(key, apply) {
+  return item => {
+    S.settings[key] = !S.settings[key];
+    api.set_setting(key, S.settings[key]);
+    item.sub = onOff(S.settings[key]);
+    if (apply) apply(S.settings[key]);
+    Sfx.play('select');
+  };
+}
+// Main menu: a few sections, each opening its own page. B steps back to the menu, Menu closes it all.
+const MAIN = ['games', 'stores', 'theme', 'display', 'audio', 'exit', 'power'];
+function mainMenu(from) {
+  const back = id => () => mainMenu(id);
+  const theme = (Themes.LIST.find(t => t.id === Themes.current) || {}).name;
+  openModal('Menu', '', [
+    { label: 'Game management', detail: 'Add games, refresh, hidden games', sub: '›', action: () => gamesMenu(back('games')) },
+    { label: 'Stores', detail: 'Steam, Epic, Battle.net and the rest: turn on or off, open them', sub: '›', action: () => storesMenu(back('stores')) },
+    { label: 'Theme', detail: 'Look, music and boot screen', sub: theme + '  ›', action: () => themeMenu(back('theme')) },
+    { label: 'Display', detail: 'Which screen the launcher uses', sub: '›', action: () => displayMenu(back('display')) },
+    { label: 'Audio', detail: 'Music and sound effects', sub: '›', action: () => audioMenu(back('audio')) },
+    { label: 'Exit to desktop', sep: true, action: () => api.power('exit') },
+    { label: 'PC power', detail: 'Sleep, restart or shut down', sub: '›', action: () => powerMenu(back('power')) },
+  ], { wide: true });
+  S.modal.index = Math.max(0, MAIN.indexOf(from));
+  renderModal();
+}
+async function storesMenu(back, focusId) {
+  const list = await api.get_stores();
+  const self = id => () => storesMenu(back, id);
+  const items = list.map(st => ({
+    label: st.name,
+    detail: !st.installed ? 'Not installed on this PC'
+      : `${st.games} game${st.games === 1 ? '' : 's'} · ${st.scanned ? 'found automatically' : 'added from this PC'}`,
+    sub: st.installed ? (st.on ? 'On' : 'Off') + '  ›' : '',
+    action: () => storeMenu(st, self(st.id)),
+  }));
+  openModal('Stores', 'Stores found on this PC. Steam, Epic, GOG and the Xbox app list their games on their own; the others need a search of this PC.', items, { wide: true, back });
+  S.modal.index = Math.max(0, list.findIndex(st => st.id === focusId));
+  renderModal();
+}
+function storeMenu(st, back) {
+  if (!st.installed) {
+    openModal(st.name, `${st.name} isn't installed on this PC. Install it from its website, then come back here.`,
+      [{ label: 'Back', action: back }], { back });
+    return;
+  }
+  const text = st.scanned
+    ? `Games you install with ${st.name} show up on their own.` + (st.owned ? " Games you own but haven't installed are listed on the Game Management page." : '')
+    : `${st.name} doesn't share its list of games, so the launcher finds them by searching this PC's game folders.`;
+  const items = [
+    { label: 'Show its games', detail: 'Off hides them everywhere in the launcher. Nothing is uninstalled.',
+      sub: onOff(st.on), keepOpen: true, action: async item => {
+        st.on = !st.on;
+        item.sub = onOff(st.on);
+        Sfx.play('select');
+        await api.set_store(st.id, st.on);
+        S.own.state = 'idle';  // the Game Management list changes too
+        await loadLibrary();
+        toast(st.on ? `${st.name} games are back` : `${st.name} games are hidden`);
+      } },
+    { label: `Open ${st.name}`, detail: 'Sign in, install or update games', action: async () => {
+        toast(`Opening ${st.name}…`);
+        if (!await api.open_store(st.id)) { Sfx.play('error'); toast(`Couldn't open ${st.name}`); }
+      } },
+  ];
+  if (!st.scanned) items.push({ label: 'Find its games on this PC', detail: 'Searches the usual game folders on every drive', action: findGames });
+  openModal(st.name, text, items, { wide: true, back });
+}
+// First launch: say what was found, and point at the stores that need a search.
+async function showWelcome() {
+  api.set_setting('welcomed', true);
+  S.settings.welcomed = true;
+  const list = (await api.get_stores()).filter(st => st.installed);
+  const names = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1] : a.join('');
+  const auto = list.filter(st => st.scanned && st.games).map(st => st.name);
+  const manual = list.filter(st => !st.scanned).map(st => st.name);
+  let text = S.games.length ? `Found ${S.games.length} game${S.games.length === 1 ? '' : 's'}${auto.length ? ' from ' + names(auto) : ''}.` : 'No games found yet.';
+  if (manual.length) text += ` ${names(manual)} ${manual.length === 1 ? "doesn't" : "don't"} share ${manual.length === 1 ? 'its' : 'their'} game lists, so search this PC to add those games.`;
+  const items = [
+    { label: 'Search this PC for games', detail: 'Battle.net, EA, Ubisoft, Rockstar and other games in the usual folders', action: findGames },
+    { label: 'Review stores', detail: 'See which stores were found and turn them on or off', action: () => storesMenu(showWelcome2) },
+    { label: 'Start playing', action: () => {} },
+  ];
+  if (!manual.length) items.shift();
+  openModal('Welcome to PC Console Turbo GT', text, items, { wide: true });
+  function showWelcome2() { openModal('Welcome to PC Console Turbo GT', text, items, { wide: true }); }
+}
+function gamesMenu(back) {
+  const self = () => gamesMenu(back);
+  openModal('Game management', '', [
+    { label: 'Add games', detail: 'Find games on this PC, scan a folder or pick a program', sub: '›', action: () => addGamesMenu(self) },
+    { label: 'Refresh library', detail: 'Look for newly installed or removed games', action: () => loadLibrary(true) },
+    { label: 'Show hidden games', detail: 'Bring back every game you hid', action: async () => { await api.unhide_all(); loadLibrary(); toast('Hidden games are back'); } },
+  ], { wide: true, back });
+}
+function audioMenu(back) {
+  const cap = s => s[0].toUpperCase() + s.slice(1);
+  openModal('Audio', '', [
+    { label: 'Music', sub: onOff(S.settings.music), keepOpen: true, action: toggleSetting('music', v => { Music.enabled = v; }) },
+    { label: 'Music volume', sub: cap(S.settings.music_level), keepOpen: true, action: item => {
+        const L = Music.LEVELS;
+        S.settings.music_level = L[(L.indexOf(S.settings.music_level) + 1) % L.length];
+        Music.level = S.settings.music_level;
+        api.set_setting('music_level', S.settings.music_level);
+        item.sub = cap(S.settings.music_level);
+        Sfx.play('select');
+      } },
+    { label: 'Sound effects', sub: onOff(S.settings.sounds), keepOpen: true, action: toggleSetting('sounds', v => { Sfx.enabled = v; }) },
+  ], { back });
+}
+function powerMenu(back) {
+  const self = () => powerMenu(back);
+  openModal('PC power', '', [
+    { label: 'Sleep', action: () => confirmPower('sleep', 'Put the PC to sleep?', self) },
+    { label: 'Restart', danger: true, action: () => confirmPower('restart', 'Restart the PC?', self) },
+    { label: 'Shut down', danger: true, action: () => confirmPower('shutdown', 'Shut down the PC?', self) },
+  ], { back });
+}
+async function displayMenu(back) {
+  const displays = await api.list_displays();
+  if (!displays.length) { toast('No displays found'); return; }
+  const items = displays.map((d, i) => ({
+    label: d.name + (d.primary ? ' (main)' : ''),
+    sub: (d.current ? '● ' : '') + `${d.width}×${d.height}`,
+    action: async () => {
+      if (d.current) return;
+      toast(`Moving to ${d.name}…`);
+      const ok = await api.move_to_display(d.device);
+      if (!ok) { Sfx.play('error'); toast(`Couldn't move to ${d.name}`); }
+    },
+  }));
+  openModal('Display', 'Choose where the launcher appears. It will open there next time too.', items, { back });
+  S.modal.index = Math.max(0, displays.findIndex(d => d.current));
+  renderModal();
+}
+
+function confirmPower(action, question, back) {
+  openModal(question, 'Unsaved progress in open games will be lost.', [
+    { label: 'Cancel', action: () => back && back() },
+    { label: 'Yes', danger: true, action: () => api.power(action) },
+  ], { back });
+}
+
+// ================================================================= modal
+// Item kinds: plain action { label, sub?, action }, checkbox { check: true, checked },
+// text field { input: true, value, placeholder }, plus flags keepOpen / danger / sep / detail.
+function openModal(title, text, items, opts = {}) {
+  S.modal = { items, index: 0, back: opts.back };
+  $('#modal-title').textContent = title;
+  $('#modal-text').textContent = text;
+  $('#modal').classList.toggle('wide', !!opts.wide);
+  renderModal();
+  $('#modal').hidden = false;
+  Sfx.play('open');
+  renderHints();
+}
+function renderModal() {
+  const box = $('#modal-items');
+  box.innerHTML = '';
+  S.modal.items.forEach((it, i) => {
+    const focused = i === S.modal.index;
+    if (it.input) {
+      const wrap = document.createElement('label');
+      wrap.className = 'mi field' + (focused ? ' focused' : '');
+      wrap.innerHTML = `<span class="field-label">${esc(it.label)}</span>`;
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.value = it.value || '';
+      inp.placeholder = it.placeholder || '';
+      inp.spellcheck = false;
+      inp.addEventListener('input', () => { it.value = inp.value; });
+      inp.addEventListener('focus', () => { if (S.modal && S.modal.index !== i) { S.modal.index = i; renderModal(); } });
+      wrap.appendChild(inp);
+      box.appendChild(wrap);
+      if (focused) setTimeout(() => { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); });
+      return;
+    }
+    const b = document.createElement('button');
+    b.className = 'mi' + (it.danger ? ' danger' : '') + (it.sep ? ' sep' : '') + (it.primary ? ' primary' : '') +
+      (it.check ? ' check' : '') + (focused ? ' focused' : '');
+    const box_ = it.check ? `<span class="box${it.checked ? ' on' : ''}">${it.checked ? '✓' : ''}</span>` : '';
+    const label = it.detail
+      ? `<span class="two">${esc(it.label)}<small>${esc(it.detail)}</small></span>`
+      : `<span>${esc(it.label)}</span>`;
+    b.innerHTML = box_ + label + (it.sub ? `<span class="sub">${esc(it.sub)}</span>` : '');
+    bindPointer(b, () => { S.modal.index = i; renderModal(); }, () => modalSelect());
+    box.appendChild(b);
+  });
+  if (!S.modal.items[S.modal.index]?.input && document.activeElement && document.activeElement.tagName === 'INPUT') {
+    document.activeElement.blur();
+  }
+  const f = box.children[S.modal.index];
+  if (f) f.scrollIntoView({ block: 'nearest' });
+}
+function closeModal() {
+  if (document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
+  S.modal = null;
+  $('#modal').hidden = true;
+  renderHints();
+}
+function modalSelect() {
+  const it = S.modal.items[S.modal.index];
+  if (it.input) {  // Enter / A in a text field moves on to the next item
+    S.modal.index = Math.min(S.modal.index + 1, S.modal.items.length - 1);
+    Sfx.play('move'); renderModal();
+    return;
+  }
+  if (it.check) {
+    it.checked = !it.checked;
+    Sfx.play('move');
+    if (S.modal.onChange) S.modal.onChange();
+    renderModal();
+    return;
+  }
+  if (it.keepOpen) { it.action(it); renderModal(); return; }
+  Sfx.play('select');
+  closeModal();
+  it.action(it);
+}
+$('#modal').addEventListener('click', ev => { if (ev.target.id === 'modal') { Sfx.play('back'); closeModal(); } });
+
+// ================================================================= toast
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
+}
+
+// ================================================================= input routing
+Input.on(action => {
+  if (skipBoot) { skipBoot(); return; }
+  if (S.launching) {
+    if (action === 'b') { Sfx.play('back'); hideLaunching(); }
+    return;
+  }
+  if (S.modal) {
+    const n = S.modal.items.length;
+    if (action === 'up' || action === 'down') {
+      S.modal.index = (S.modal.index + (action === 'up' ? -1 : 1) + n) % n;
+      Sfx.play('move'); renderModal();
+    } else if (action === 'a') modalSelect();
+    else if (action === 'b' && S.modal.back) { Sfx.play('back'); const back = S.modal.back; closeModal(); back(); }
+    else if (action === 'b' || action === 'menu') { Sfx.play('back'); closeModal(); }
+    return;
+  }
+  if (action === 'menu') return mainMenu();
+  if (action === 'lb' || action === 'rb') {
+    const order = ['home', 'library', 'manage'];
+    const next = order[order.indexOf(S.view) + (action === 'rb' ? 1 : -1)];
+    if (next) { Sfx.play('tab'); setView(next); }
+    return;
+  }
+  if (S.view === 'manage') return manageInput(action);
+  if (!S.games.length) return;
+
+  if (S.view === 'home') {
+    const H = S.home;
+    if (H.zone === 'genres') {  // genre chips: moving left/right filters the row right away
+      const gi = H.genres.findIndex(([k]) => k === H.genre);
+      if (action === 'left') setHomeGenre(gi - 1);
+      else if (action === 'right') setHomeGenre(gi + 1);
+      else if ((action === 'down' || action === 'a' || action === 'b') && H.items.length) { H.zone = 'row'; Sfx.play('move'); renderHomeGenres(); focusHome(H.index, true); }
+      return;
+    }
+    if (action === 'left') focusHome(H.index - 1);
+    else if (action === 'right') focusHome(H.index + 1);
+    else if (action === 'up') { H.zone = 'genres'; Sfx.play('move'); renderHomeGenres(); focusHome(H.index, true); }
+    else if (action === 'a') activate();
+    else if (action === 'x' && currentGame()) gameOptions(currentGame());
+    else if (action === 'y' && currentGame()) toggleFavorite(currentGame());
+    return;
+  }
+
+  // library
+  const L = S.lib;
+  if (action === 'b') { Sfx.play('back'); setView('home'); return; }
+  if (L.zone === 'filters') {
+    if (action === 'left') focusLib('filters', L.filterIndex - 1);
+    else if (action === 'right') focusLib('filters', L.filterIndex + 1);
+    else if (action === 'down') focusLib('grid', 0);
+    else if (action === 'a') openFilter(L.filterIndex);
+    else if (action === 'x' && LIB_FILTERS.some(filterActive)) clearFilters();
+    return;
+  }
+  const cols = gridColumns();
+  if (action === 'left') { if (L.index % cols) focusLib('grid', L.index - 1); }
+  else if (action === 'right') { if (L.index % cols < cols - 1 && L.index + 1 < L.items.length) focusLib('grid', L.index + 1); }
+  else if (action === 'up') {
+    if (L.index < cols) focusLib('filters', L.filterIndex);
+    else focusLib('grid', L.index - cols);
+  }
+  else if (action === 'down') { if (L.index + cols < L.items.length) focusLib('grid', L.index + cols); else if (Math.floor(L.index / cols) < Math.floor((L.items.length - 1) / cols)) focusLib('grid', L.items.length - 1); }
+  else if (action === 'a') activate();
+  else if (action === 'x' && currentGame()) gameOptions(currentGame());
+  else if (action === 'y' && currentGame()) toggleFavorite(currentGame());
+});
+
+// ================================================================= clock & cursor
+function tick() {
+  $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+setInterval(tick, 5000); tick();
+
+let cursorTimer;
+window.addEventListener('mousemove', () => {
+  document.body.classList.remove('cursor-hidden');
+  clearTimeout(cursorTimer);
+  cursorTimer = setTimeout(() => document.body.classList.add('cursor-hidden'), 2500);
+});
+document.body.classList.add('cursor-hidden');
+
+// ================================================================= boot
+async function loadLibrary(rescan) {
+  const data = await api.get_library(!!rescan);
+  S.games = data.games;
+  S.byId = Object.fromEntries(S.games.map(g => [g.id, g]));
+  S.settings = Object.assign({ sounds: true, music: true, music_level: 'medium', boot: true, theme: 'turbo' }, data.settings);
+  Sfx.enabled = S.settings.sounds;
+  Music.level = S.settings.music_level;
+  if (Themes.current !== S.settings.theme || !document.body.dataset.themed) {
+    Themes.apply(S.settings.theme);
+    document.body.dataset.themed = '1';
+  }
+  $('#empty').hidden = S.games.length > 0;
+  renderHome();
+  if (S.view === 'library') renderLibrary(true);
+  if (rescan) toast(`Library refreshed: ${S.games.length} games`);
+}
+
+// Boot screen of the active theme: ~3s, skippable with any button.
+let skipBoot = null;
+async function playBoot() {
+  const b = Themes.boot();
+  skipBoot = b.skip;
+  await b.done;
+  skipBoot = null;
+}
+
+function themeMenu(back) {
+  const items = Themes.LIST.map(t => ({
+    label: t.name, detail: t.era, sub: t.id === Themes.current ? '●' : '',
+    action: async () => {
+      if (t.id === Themes.current) return;
+      S.settings.theme = t.id;
+      api.set_setting('theme', t.id);
+      Themes.apply(t.id);
+      renderHints();
+      await playBoot();  // show off the new boot screen + jingle
+    },
+  }));
+  items.push({ label: 'Boot animation', detail: 'Play the boot screen when the launcher starts', sep: true,
+    sub: onOff(S.settings.boot), keepOpen: true, action: toggleSetting('boot') });
+  openModal('Theme', 'Changes the menus, the music and the boot screen.', items, { wide: true, back });
+  S.modal.index = Math.max(0, Themes.LIST.findIndex(t => t.id === Themes.current));
+  renderModal();
+}
+
+(async () => {
+  document.body.dataset.view = 'home';
+  document.querySelector('.tab[data-view="home"]').classList.add('active');
+  $('#view-home').classList.add('active');
+  api = await whenApi();
+  const libReady = loadLibrary(false);
+  const settings = await libReady.then(() => S.settings, () => S.settings);
+  if (settings.boot !== false) await playBoot();
+  renderHints();
+  document.body.classList.remove('booting');
+  Music.enabled = S.settings.music;
+  if (!S.settings.welcomed) showWelcome();
+})();

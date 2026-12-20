@@ -1,0 +1,298 @@
+/* =====================================================================
+   Themes. Each body[data-theme] block overrides the variables declared in
+   style.css :root, plus a few signature touches. Boot screens at the bottom.
+   ===================================================================== */
+
+.bg-layer.on { opacity: var(--art, 1); }
+#deco { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity .6s; }
+body { transition: background-color .6s; }
+
+/* ------------------------------------------------------------ PS1: grey plastic (light theme) */
+body[data-theme="ps1"] {
+  --art: .3;
+  --bg: #c4c4c0; --fg-rgb: 28, 28, 34; --scrim-rgb: 208, 208, 204;
+  --text: #1c1c22; --muted: rgba(28, 28, 36, .58); --text-soft: rgba(28, 28, 36, .82);
+  --accent: #3b4fc4;
+  --sel-bg: linear-gradient(180deg, #5b5e6b, #2e3038); --sel-fg: #fff; --sel-muted: #d4d6de;
+  --focus: #2e3038; --focus-w: .2rem; --radius: .15rem; --radius-lg: .2rem; --pill: .2rem;
+  --font: Arial, "Segoe UI", sans-serif;
+  --glass-strong: rgba(222, 222, 218, .97); --line: rgba(0, 0, 0, .14);
+}
+/* the console's lid: light grey with faint ridges */
+body[data-theme="ps1"] #bg {
+  background:
+    repeating-linear-gradient(180deg, rgba(255,255,255,.18) 0 .12rem, rgba(0,0,0,.035) .12rem .3rem, transparent .3rem 1.6rem),
+    linear-gradient(180deg, #e2e2de, #b4b4b0);
+}
+body[data-theme="ps1"] #brand { color: #000; }
+body[data-theme="ps1"] #hero-title { font-family: "Arial Black", Arial, sans-serif; letter-spacing: 0; text-shadow: none; }
+body[data-theme="ps1"] .tab, body[data-theme="ps1"] .chip { text-transform: uppercase; letter-spacing: .08em; font-size: .95rem; }
+/* chunky 90s bevels */
+body[data-theme="ps1"] .tile { box-shadow: inset .12rem .12rem 0 rgba(255,255,255,.35), .3rem .3rem 0 rgba(0,0,0,.28); }
+body[data-theme="ps1"] .tile.focused { box-shadow: 0 0 0 .22rem #2e3038, .45rem .45rem 0 rgba(0,0,0,.3); }
+body[data-theme="ps1"] .btn, body[data-theme="ps1"] .chip, body[data-theme="ps1"] .tab.active {
+  box-shadow: inset .1rem .1rem 0 rgba(255,255,255,.45), inset -.1rem -.1rem 0 rgba(0,0,0,.25);
+}
+body[data-theme="ps1"] #modal .panel { border: .15rem solid #8d8e96; box-shadow: inset .15rem .15rem 0 #fff, .45rem .45rem 0 rgba(0,0,0,.3); }
+body[data-theme="ps1"] .glyph.key { background: #2e3038; color: #fff; }
+body[data-theme="ps1"] #pad-indicator svg { fill: #1c1c22; }
+
+/* ------------------------------------------------------------ PS2: black monolith */
+body[data-theme="ps2"] {
+  --art: .28;
+  --bg: #010208; --scrim-rgb: 1, 3, 12; --accent: #4f7dff;
+  --sel-bg: rgba(80, 125, 255, .9); --sel-fg: #fff; --sel-muted: #d6e0ff;
+  --focus: #7fa2ff; --radius: .35rem; --radius-lg: .5rem; --pill: .35rem;
+  --font: "Segoe UI", "Trebuchet MS", sans-serif;
+  --glass-strong: rgba(4, 8, 28, .9); --line: rgba(110, 150, 255, .25);
+}
+body[data-theme="ps2"] #bg { background: radial-gradient(ellipse at 50% 120%, #0c1a55 0%, #01020a 60%); }
+body[data-theme="ps2"] .tile.focused { box-shadow: 0 0 0 .15rem #7fa2ff, 0 0 2.5rem rgba(80,125,255,.6), 0 1rem 2rem rgba(0,0,0,.7); }
+body[data-theme="ps2"] #hero-title { font-weight: 300; letter-spacing: .02em; }
+body[data-theme="ps2"] .tab, body[data-theme="ps2"] #hero-facts dt { letter-spacing: .14em; }
+
+/* ------------------------------------------------------------ PS3: the wave */
+body[data-theme="ps3"] {
+  --art: .25;
+  --bg: #0b1730; --scrim-rgb: 10, 22, 48; --accent: #ffffff;
+  --sel-bg: rgba(255,255,255,.18); --sel-fg: #fff; --sel-muted: #dfe8ff;
+  --focus: rgba(255,255,255,.85); --focus-w: .12rem; --radius: .25rem; --radius-lg: .3rem; --pill: .25rem;
+  --font: "Segoe UI Semilight", "Segoe UI Light", "Segoe UI", sans-serif;
+  --glass-strong: rgba(14, 28, 60, .88);
+}
+body[data-theme="ps3"] #bg { background: linear-gradient(160deg, #1f4b8f 0%, #0b1a3a 55%, #071027 100%); }
+body[data-theme="ps3"] .mi.focused, body[data-theme="ps3"] .chip.focused, body[data-theme="ps3"] .tab.active {
+  box-shadow: inset 0 0 0 .1rem rgba(255,255,255,.6), 0 0 1.5rem rgba(160,200,255,.35);
+}
+body[data-theme="ps3"] #hero-title { font-weight: 300; }
+body[data-theme="ps3"] .btn { background: rgba(255,255,255,.15); color: #fff; box-shadow: inset 0 0 0 .1rem rgba(255,255,255,.5); }
+
+/* ------------------------------------------------------------ PS4: deep blue */
+body[data-theme="ps4"] {
+  --art: .3;
+  --bg: #04163a; --scrim-rgb: 3, 18, 50; --accent: #2f8fff;
+  --sel-bg: #fff; --sel-fg: #062a66; --focus: #fff; --radius: .3rem; --radius-lg: .4rem; --pill: .3rem;
+  --font: "Segoe UI", sans-serif;
+  --glass-strong: rgba(6, 30, 80, .9);
+}
+body[data-theme="ps4"] #bg { background: radial-gradient(ellipse at 30% 0%, #1a5bbf 0%, #062a6b 40%, #021233 100%); }
+body[data-theme="ps4"] .tile.focused { box-shadow: 0 0 0 .2rem #fff, 0 0 2rem rgba(80,160,255,.6), 0 1rem 2rem rgba(0,0,0,.5); }
+
+/* ------------------------------------------------------------ PS5: white & black */
+body[data-theme="ps5"] {
+  --art: .45;
+  --bg: #08090d; --scrim-rgb: 8, 9, 13; --accent: #ffffff;
+  --sel-bg: #fff; --sel-fg: #0c0d12; --focus: #fff; --focus-w: .25rem; --radius: 1rem; --radius-lg: 1.4rem; --pill: 3rem;
+  --font: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+}
+body[data-theme="ps5"] #hero-title { font-weight: 600; letter-spacing: -.03em; }
+body[data-theme="ps5"] .tile.focused { transform: scale(1.14); }
+body[data-theme="ps5"] .btn { border-radius: 3rem; }
+
+/* ------------------------------------------------------------ Xbox: green core */
+body[data-theme="xbox"] {
+  --art: .3;
+  --bg: #030603; --scrim-rgb: 4, 10, 4; --accent: #7dd321; --text: #e9ffe0; --muted: rgba(190, 240, 170, .65);
+  --text-soft: rgba(210, 245, 195, .82);
+  --sel-bg: linear-gradient(180deg, #9cf03c, #4fa310); --sel-fg: #071403; --sel-muted: #1d3d0c;
+  --focus: #8ce531; --radius: .7rem; --radius-lg: 1rem; --pill: 1rem;
+  --font: Bahnschrift, "Segoe UI", sans-serif;
+  --glass-strong: rgba(6, 20, 6, .92); --line: rgba(125, 211, 33, .35);
+}
+body[data-theme="xbox"] #bg { background: radial-gradient(ellipse at 50% 50%, #0d2a08 0%, #020402 70%); }
+body[data-theme="xbox"] .tile.focused { box-shadow: 0 0 0 .2rem #8ce531, 0 0 2.6rem rgba(125,211,33,.55), 0 1rem 2rem rgba(0,0,0,.7); }
+body[data-theme="xbox"] .tab, body[data-theme="xbox"] .chip, body[data-theme="xbox"] #hero-title { text-transform: uppercase; font-stretch: condensed; letter-spacing: .03em; }
+body[data-theme="xbox"] #hero-title { text-shadow: 0 0 1.5rem rgba(125,211,33,.45); }
+
+/* ------------------------------------------------------------ Xbox 360: bright blades (light theme) */
+body[data-theme="x360"] {
+  --art: .4;
+  --bg: #d9dee3; --fg-rgb: 20, 24, 28; --scrim-rgb: 228, 232, 236;
+  --text: #1b1f24; --muted: rgba(30, 36, 44, .6); --text-soft: rgba(30, 36, 44, .82);
+  --accent: #5dc21e; --sel-bg: linear-gradient(180deg, #7fdc36, #4ea814); --sel-fg: #fff; --sel-muted: #eaffd9;
+  --focus: #5dc21e; --radius: .5rem; --radius-lg: .7rem; --pill: .5rem;
+  --font: "Segoe UI", sans-serif;
+  --glass-strong: rgba(240, 243, 246, .95); --line: rgba(0, 0, 0, .12);
+}
+body[data-theme="x360"] #bg { background: linear-gradient(180deg, #f4f6f8, #c9d0d7); }
+
+body[data-theme="x360"] #hero-title { text-shadow: none; }
+body[data-theme="x360"] .tile { box-shadow: 0 .5rem 1.2rem rgba(0,0,0,.25); filter: brightness(.92); }
+body[data-theme="x360"] .tile.focused { filter: none; box-shadow: 0 0 0 .22rem #5dc21e, 0 1rem 2rem rgba(0,0,0,.3); }
+body[data-theme="x360"] .glyph.key { background: #2a2f36; color: #fff; }
+body[data-theme="x360"] #pad-indicator svg { fill: #1b1f24; }
+
+/* ------------------------------------------------------------ Xbox One: tiles */
+body[data-theme="xone"] {
+  --art: .5;
+  --bg: #0f0f10; --scrim-rgb: 14, 14, 15; --accent: #107c10;
+  --sel-bg: #107c10; --sel-fg: #fff; --sel-muted: #cfe8cf;
+  --focus: #fff; --focus-w: .2rem; --radius: 0; --radius-lg: 0; --pill: 0;
+  --font: "Segoe UI Light", "Segoe UI", sans-serif;
+}
+body[data-theme="xone"] .tile { filter: none; box-shadow: none; }
+body[data-theme="xone"] .tile.focused { transform: scale(1.06); box-shadow: 0 0 0 .2rem #fff; }
+body[data-theme="xone"] #hero-title { font-weight: 300; }
+
+/* ------------------------------------------------------------ Xbox Series X|S: velocity */
+body[data-theme="series"] {
+  --art: .38;
+  --bg: #0b0b0c; --scrim-rgb: 10, 10, 11; --accent: #9bf00b;
+  --sel-bg: #f2f2f2; --sel-fg: #0b0b0c; --focus: #fff; --radius: .45rem; --radius-lg: .6rem; --pill: .45rem;
+  --font: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+}
+body[data-theme="series"] #bg { background: radial-gradient(ellipse at 50% 110%, #173d05 0%, #0b0b0c 55%); }
+body[data-theme="series"] .tile.focused { box-shadow: 0 0 0 .2rem #fff, 0 0 2rem rgba(155,240,11,.3), 0 1rem 2rem rgba(0,0,0,.6); }
+body[data-theme="series"] .mi.primary.focused, body[data-theme="series"] .box.on { background: #9bf00b; }
+
+/* =====================================================================
+   Boot screens
+   ===================================================================== */
+#boot { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; overflow: hidden; transition: opacity .5s ease; }
+#boot.out { opacity: 0; }
+#boot::after { content: ''; position: absolute; inset: 0; background: var(--bg); opacity: 0; transition: opacity .45s ease; z-index: 9; }
+#boot.dim::after { opacity: 1; }
+#boot .stage { position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; text-align: center; }
+#boot .word { font-size: 2.1rem; font-weight: 600; letter-spacing: .6em; margin-right: -.6em; opacity: 0; animation: bWordIn 1.1s cubic-bezier(.2,.8,.2,1) .95s forwards; }
+#boot .logo { display: block; color: #fff; width: 5.2rem; height: 5.2rem; margin: 0 auto 1.6rem; opacity: 0; animation: bLogo .9s cubic-bezier(.2,.8,.3,1.2) .35s forwards; }
+@keyframes bLogo { from { opacity: 0; transform: translateY(.8rem) scale(.85); } to { opacity: 1; transform: none; } }
+#boot .divider { display: flex; align-items: center; justify-content: center; gap: 1.1rem; width: 30rem; max-width: 80vw; margin: 1.3rem auto 0; opacity: 0; animation: bFade .8s ease 1.2s forwards; }
+#boot .divider .line { flex: 1; height: 1px; background: currentColor; opacity: .45; }
+#boot .divider .jp { font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, "MS Gothic", sans-serif; font-size: .78rem; font-weight: 400; letter-spacing: .25em; margin-right: -.25em; white-space: nowrap; }
+#boot .sub { margin-top: .9rem; font-size: .85rem; font-weight: 600; letter-spacing: .5em; margin-right: -.5em; opacity: 0; animation: bFade .8s ease 1.4s forwards; }
+@keyframes bWordIn { from { opacity: 0; letter-spacing: 1.2em; filter: blur(.3rem); } to { opacity: 1; letter-spacing: .6em; filter: none; } }
+@keyframes bFade { to { opacity: 1; } }
+
+/* ---- turbo (default): white stage, the app logo */
+.boot-turbo { background: radial-gradient(ellipse at 50% 45%, #fff 0%, #f3f4f7 45%, #d9dde5 100%); color: #22252d; }
+.boot-turbo .sub, .boot-turbo .divider { color: #7a808c; }
+.boot-turbo .emblem { position: relative; width: 10rem; height: 10rem; margin: 0 auto 3rem; }
+#boot .emblem .logo { width: 100%; height: 100%; margin: 0; color: #000; animation-duration: 1.1s; animation-delay: .1s; }
+.boot-turbo .emblem::after { content: ''; position: absolute; inset: 0; opacity: 0; background: linear-gradient(105deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%); background-size: 300% 100%; -webkit-mask: url(logo.svg) center / contain no-repeat; animation: sweep .9s ease-out 1.05s forwards; }
+@keyframes sweep { 0% { opacity: 1; background-position: 100% 0; } 100% { opacity: 1; background-position: 0 0; } }
+
+/* ---- ps1: white screen where a four-colour diamond assembles, then a cut to black */
+.boot-ps1 { background: #000; color: #fff; }
+.boot-ps1 .white {
+  position: absolute; inset: 0; z-index: 2; background: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  animation: ps1White 1.85s linear forwards;
+}
+@keyframes ps1White { 0%, 86% { opacity: 1; } 100% { opacity: 0; } }
+.boot-ps1 .diamond { position: relative; width: 12rem; height: 12rem; transform: rotate(45deg) scale(.92); animation: ps1Settle 1.5s cubic-bezier(.2,.8,.2,1) forwards; }
+@keyframes ps1Settle { to { transform: rotate(45deg) scale(1); } }
+.boot-ps1 .diamond i { position: absolute; inset: 0; opacity: 0; animation: ps1Facet .7s cubic-bezier(.16,.9,.25,1) forwards; }
+.boot-ps1 .d1 { clip-path: polygon(0 0,100% 0,50% 50%); background: linear-gradient(180deg,#f04a3c,#d22a2a); --dx:0; --dy:-7rem; animation-delay:.12s !important; }
+.boot-ps1 .d2 { clip-path: polygon(100% 0,100% 100%,50% 50%); background: linear-gradient(270deg,#f8cf2a,#f0b51c); --dx:7rem; --dy:0; animation-delay:.24s !important; }
+.boot-ps1 .d3 { clip-path: polygon(100% 100%,0 100%,50% 50%); background: linear-gradient(0deg,#1fa865,#36c27c); --dx:0; --dy:7rem; animation-delay:.36s !important; }
+.boot-ps1 .d4 { clip-path: polygon(0 100%,0 0,50% 50%); background: linear-gradient(90deg,#2f6be0,#4a86f2); --dx:-7rem; --dy:0; animation-delay:.48s !important; }
+@keyframes ps1Facet { from { opacity: 0; transform: translate(var(--dx),var(--dy)); } to { opacity: 1; transform: none; } }
+.boot-ps1 .diamond::after { content: ''; position: absolute; inset: 0; opacity: 0; background: linear-gradient(105deg,transparent 35%,rgba(255,255,255,.8) 50%,transparent 65%); background-size: 300% 100%; animation: sweep .8s ease-out .95s forwards; }
+.boot-ps1 .caption { margin-top: 5.2rem; font-family: Arial, sans-serif; font-size: 1.25rem; font-weight: 700; letter-spacing: .55em; margin-right: -.55em; color: #9b9ba3; opacity: 0; animation: bFade .5s ease .75s forwards; }
+.boot-ps1 .stage { opacity: 0; animation: bFade .45s ease 1.9s forwards; }
+.boot-ps1 .word { font-family: Arial, sans-serif; font-weight: 700; letter-spacing: .3em; }
+.boot-ps1 .sub, .boot-ps1 .divider { color: #a8a8a8; font-family: Arial, sans-serif; }
+
+/* ---- ps2: black void, glowing towers rising out of blue fog */
+.boot-ps2 { background: #000; color: #dfe7ff; perspective: 60rem; }
+.boot-ps2 .fog { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 85%, rgba(40,80,255,.35), transparent 60%); opacity: 0; animation: bFade 2s ease .2s forwards; }
+.boot-ps2 .floor { position: absolute; left: 50%; bottom: 8%; width: 70rem; height: 40rem; transform: translateX(-50%) rotateX(68deg); transform-style: preserve-3d; }
+.boot-ps2 .floor i {
+  position: absolute; left: calc(var(--x) * 1%); top: calc(var(--z) * 1%); width: 1.4rem; height: 1.4rem;
+  background: linear-gradient(180deg, rgba(170,200,255,.95), rgba(60,100,255,.25));
+  box-shadow: 0 0 1.5rem rgba(100,150,255,.7); transform-origin: bottom; transform: rotateX(-90deg) scaleY(0);
+  animation: tower 1.6s cubic-bezier(.2,.8,.2,1) forwards; animation-delay: calc(.3s + var(--d));
+  height: calc(var(--h) * 1.2rem);
+}
+@keyframes tower { to { transform: rotateX(-90deg) scaleY(1); } }
+.boot-ps2 .floor { bottom: -6%; }
+.boot-ps2 .stage { margin-bottom: 18rem; }
+.boot-ps2 .word { font-weight: 300; letter-spacing: .8em; text-shadow: 0 0 1.2rem rgba(100,150,255,.8); }
+.boot-ps2 .sub, .boot-ps2 .divider { color: #7f97d6; }
+
+/* ---- ps3: gradient field with flowing ribbons */
+.boot-ps3 { background: linear-gradient(160deg, #2d64b8 0%, #0d2552 55%, #050d22 100%); color: #fff; }
+.boot-ps3 .ribbons { position: absolute; inset: 0; width: 100%; height: 100%; }
+.boot-ps3 .ribbons path { fill: none; stroke: rgba(255,255,255,.55); stroke-width: 2.2; stroke-dasharray: 2400; stroke-dashoffset: 2400; filter: drop-shadow(0 0 6px rgba(200,225,255,.9)); animation: ribbon 2.2s ease-out forwards; }
+.boot-ps3 .ribbons .r2 { stroke: rgba(255,255,255,.35); animation-delay: .15s; }
+.boot-ps3 .ribbons .r3 { stroke: rgba(255,255,255,.2); animation-delay: .3s; }
+@keyframes ribbon { to { stroke-dashoffset: 0; } }
+.boot-ps3 .word { font-weight: 300; }
+.boot-ps3 .sub, .boot-ps3 .divider { color: rgba(220,232,255,.7); font-weight: 400; }
+
+/* ---- ps4: deep blue with light streaks */
+.boot-ps4 { background: radial-gradient(ellipse at 50% 40%, #1557c2 0%, #04205a 55%, #010c25 100%); color: #fff; }
+.boot-ps4 .streaks i { position: absolute; height: .12rem; width: 40rem; left: -45rem; background: linear-gradient(90deg, transparent, rgba(180,215,255,.9), transparent); filter: blur(.05rem); animation: streak 2.2s ease-in-out forwards; }
+.boot-ps4 .streaks i:nth-child(1) { top: 30%; animation-delay: .1s; } .boot-ps4 .streaks i:nth-child(2) { top: 42%; animation-delay: .35s; width: 55rem; }
+.boot-ps4 .streaks i:nth-child(3) { top: 58%; animation-delay: .2s; } .boot-ps4 .streaks i:nth-child(4) { top: 66%; animation-delay: .5s; width: 30rem; }
+.boot-ps4 .streaks i:nth-child(5) { top: 74%; animation-delay: .65s; }
+@keyframes streak { to { left: 110%; } }
+.boot-ps4 .word { text-shadow: 0 0 1.6rem rgba(120,180,255,.8); font-weight: 400; }
+.boot-ps4 .sub, .boot-ps4 .divider { color: rgba(190,215,255,.7); }
+
+/* ---- ps5: white flash dissolving into black with drifting motes */
+.boot-ps5 { background: #050608; color: #fff; }
+.boot-ps5 .flash { position: absolute; inset: 0; background: radial-gradient(circle at 50% 50%, #fff 0%, #e9eef8 40%, #fff 100%); animation: ps5Flash 1.4s ease-in .3s forwards; }
+@keyframes ps5Flash { to { opacity: 0; transform: scale(1.15); } }
+.boot-ps5 .motes i { position: absolute; left: 50%; top: 50%; width: .35rem; height: .35rem; border-radius: 50%; background: #fff; box-shadow: 0 0 .8rem #fff; opacity: 0; animation: mote 2.6s ease-out forwards; }
+.boot-ps5 .motes i:nth-child(odd) { width: .22rem; height: .22rem; }
+.boot-ps5 .motes i:nth-child(n) { --a: 0deg; }
+.boot-ps5 .motes i:nth-child(1){--a:10deg} .boot-ps5 .motes i:nth-child(2){--a:31deg} .boot-ps5 .motes i:nth-child(3){--a:52deg}
+.boot-ps5 .motes i:nth-child(4){--a:75deg} .boot-ps5 .motes i:nth-child(5){--a:98deg} .boot-ps5 .motes i:nth-child(6){--a:120deg}
+.boot-ps5 .motes i:nth-child(7){--a:141deg} .boot-ps5 .motes i:nth-child(8){--a:163deg} .boot-ps5 .motes i:nth-child(9){--a:185deg}
+.boot-ps5 .motes i:nth-child(10){--a:207deg} .boot-ps5 .motes i:nth-child(11){--a:228deg} .boot-ps5 .motes i:nth-child(12){--a:250deg}
+.boot-ps5 .motes i:nth-child(13){--a:272deg} .boot-ps5 .motes i:nth-child(14){--a:293deg} .boot-ps5 .motes i:nth-child(15){--a:315deg}
+.boot-ps5 .motes i:nth-child(16){--a:336deg} .boot-ps5 .motes i:nth-child(17){--a:350deg} .boot-ps5 .motes i:nth-child(18){--a:3deg}
+@keyframes mote { 0% { opacity: 0; transform: rotate(var(--a)) translateX(2rem); } 30% { opacity: 1; } 100% { opacity: 0; transform: rotate(calc(var(--a) + 40deg)) translateX(30rem); } }
+.boot-ps5 .word { font-weight: 300; letter-spacing: .7em; }
+.boot-ps5 .sub, .boot-ps5 .divider { color: rgba(255,255,255,.55); font-weight: 400; }
+
+/* ---- xbox: green glowing core with living goo */
+.boot-xbox { background: #000; color: #dfffc9; }
+.boot-xbox .core { position: absolute; left: 50%; top: 42%; width: 0; height: 0; filter: blur(.1rem); }
+.boot-xbox .orb { position: absolute; left: -5rem; top: -5rem; width: 10rem; height: 10rem; border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #eaffc8 0%, #8ce531 25%, #2f7d08 60%, #0b2a02 100%);
+  box-shadow: 0 0 4rem rgba(125,211,33,.8), 0 0 10rem rgba(80,180,20,.5); transform: scale(0); animation: orb 1.2s cubic-bezier(.2,1.4,.4,1) .4s forwards, pulse 1.2s ease-in-out 1.6s infinite; }
+.boot-xbox .blob { position: absolute; border-radius: 50%; background: radial-gradient(circle, rgba(140,229,49,.7), rgba(40,120,10,0) 70%); opacity: 0; animation: blob 2.6s ease-out forwards; }
+.boot-xbox .b1 { width: 22rem; height: 22rem; left: -16rem; top: -14rem; animation-delay: .1s; }
+.boot-xbox .b2 { width: 18rem; height: 18rem; left: -2rem; top: -10rem; animation-delay: .3s; }
+.boot-xbox .b3 { width: 26rem; height: 26rem; left: -13rem; top: -6rem; animation-delay: .2s; }
+@keyframes orb { to { transform: scale(1); } }
+@keyframes pulse { 50% { box-shadow: 0 0 6rem rgba(125,211,33,1), 0 0 14rem rgba(80,180,20,.6); } }
+@keyframes blob { 30% { opacity: 1; } 100% { opacity: .35; transform: scale(1.3) rotate(25deg); } }
+.boot-xbox .stage { margin-top: 22rem; }
+.boot-xbox .word { font-family: Bahnschrift, sans-serif; font-weight: 700; letter-spacing: .3em; text-shadow: 0 0 1.4rem rgba(125,211,33,.9); color: #e9ffd6; }
+.boot-xbox .sub, .boot-xbox .divider { color: #7fbf55; font-family: Bahnschrift, sans-serif; }
+
+/* ---- x360: bright silver field, green ring of light */
+.boot-x360 .logo, body[data-theme="x360"] #brand { color: #000; }
+.boot-x360 { background: radial-gradient(ellipse at 50% 45%, #ffffff 0%, #e4e8ec 55%, #b9c1c9 100%); color: #2b3138; }
+.boot-x360 .ring { position: absolute; left: 50%; top: 40%; width: 12rem; height: 12rem; margin: -6rem 0 0 -6rem; border-radius: 50%;
+  border: .7rem solid #6fd12a; box-shadow: 0 0 2rem rgba(111,209,42,.7), inset 0 0 1.5rem rgba(111,209,42,.6);
+  transform: scale(0) rotate(-90deg); opacity: 0; animation: ring 1.1s cubic-bezier(.2,1.2,.3,1) .25s forwards; }
+.boot-x360 .ring.r2 { border-width: .2rem; box-shadow: none; animation: ringWave 1.5s ease-out .6s forwards; }
+@keyframes ring { to { transform: none; opacity: 1; } }
+@keyframes ringWave { 0% { opacity: .9; transform: scale(1); } 100% { opacity: 0; transform: scale(4); } }
+.boot-x360 .stage { margin-top: 18rem; }
+.boot-x360 .word { font-weight: 600; letter-spacing: .4em; }
+.boot-x360 .sub, .boot-x360 .divider { color: #6b747d; }
+
+/* ---- xone: a single beam of light opening into the title */
+.boot-xone { background: #000; color: #fff; }
+.boot-xone .beam { position: absolute; left: 50%; top: 50%; width: 0; height: .2rem; background: #fff; box-shadow: 0 0 2rem #fff, 0 0 6rem rgba(255,255,255,.6);
+  transform: translate(-50%, -50%); animation: beam 1.6s cubic-bezier(.7,0,.2,1) .2s forwards; }
+@keyframes beam { 0% { width: 0; } 50% { width: 70rem; height: .2rem; opacity: 1; } 100% { width: 90rem; height: 12rem; opacity: 0; } }
+.boot-xone .word { font-weight: 300; letter-spacing: .55em; }
+.boot-xone .sub, .boot-xone .divider { color: #9a9a9a; font-weight: 400; }
+
+/* ---- series: deep green bloom and light rays */
+.boot-series { background: #000; color: #fff; }
+.boot-series .bloom { position: absolute; left: 50%; top: 50%; width: 60rem; height: 60rem; margin: -30rem 0 0 -30rem; border-radius: 50%;
+  background: radial-gradient(circle, rgba(155,240,11,.55) 0%, rgba(40,110,5,.25) 30%, transparent 62%);
+  transform: scale(.1); opacity: 0; animation: bloom 2s cubic-bezier(.2,.8,.2,1) .15s forwards; }
+.boot-series .rays { position: absolute; inset: -20%; background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(155,240,11,.08) 0deg 3deg, transparent 3deg 14deg);
+  opacity: 0; animation: rays 2.6s ease-out .4s forwards; -webkit-mask-image: radial-gradient(circle, #000 0%, transparent 55%); }
+@keyframes bloom { 60% { opacity: 1; } 100% { opacity: .7; transform: scale(1); } }
+@keyframes rays { 30% { opacity: 1; } 100% { opacity: .5; transform: rotate(12deg); } }
+.boot-series .word { font-weight: 700; letter-spacing: .5em; }
+.boot-series .sub, .boot-series .divider { color: #a7e86a; }

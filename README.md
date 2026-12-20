@@ -1,0 +1,134 @@
+# PC Console Turbo GT
+
+A full-screen, controller-first launcher for PC games, built to feel like a console home screen on a TV.
+
+- Finds installed **Steam**, **Epic**, **GOG** and **Xbox app** games automatically, plus anything you add yourself.
+- **Add games** (Menu → Add games): find games anywhere on this PC, scan a folder, or browse to a single game file (.exe, .lnk, .url, .bat). Each option shows a list you can tick before adding.
+- Box art, background art and logos are looked up in this order: your own images in `art/`, Steam's local cache, GOG's game database (including Battle.net games), the Steam store (including the newer hashed image paths), then the Microsoft Store. Each image must suit its slot: box art must be roughly 2:3 and sharp, backgrounds must be wide, and logos must be transparent. A small image is used only if nothing better turns up. Everything is cached in `ui/cache`.
+- **Themes** (Menu → Theme): Turbo GT (the default), PS1 to PS5, Xbox, Xbox 360, Xbox One and Series X|S. Each theme has its own menu look, ambient music and boot screen, and these are original homages with no console logos or recorded sounds. The theme you choose stays until you change it.
+- A short boot screen with a jingle. Any button skips it, and it can be turned off.
+- Ambient menu music. It's generated live, needs no audio files, and pauses while a game runs. You can turn it on or off and set its volume.
+- **Home**: the focused game's large box art next to its title, description, genres, developer, release year, Metacritic score, playtime and difficulty. Every game runs along the bottom row, and the genre chips above that row filter it (press up to reach them). Details come from the Steam store or GOG and are cached in `ui/cache/meta.json`.
+- **Library**: a full grid with filters for show (all, favorites, played, never played), genre, players, difficulty, rating, controller support and release decade, plus sorting. Press X to clear the filters.
+- **Difficulty**: no store publishes a difficulty, so you rate each game yourself (X → Difficulty: Easy, Normal, Hard or Brutal). Games that Steam lists with adjustable difficulty can be filtered too.
+- **Display switching**: Menu → Display lists your monitors and TVs by name and moves the launcher to the one you pick. It opens there next time too, or on the default display if that one is off.
+- Gets out of the way when a game opens: it minimises and hands the game focus. When the game closes, the launcher comes back to the front on its own. This works for every kind of game, including Store, Battle.net and shortcut games. If a game starts through a store launcher (such as Battle.net), the launcher waits behind it while you press Play there. It also tracks last-played time and playtime.
+- Has a power menu for exit to desktop, sleep, restart and shut down.
+- Light on resources: Python plus Windows' built-in WebView2, with no bundled browser.
+
+## Setup
+
+```
+setup.bat                   # creates .venv, installs pywebview and makes the shortcuts
+PC Console Turbo GT.bat     # start full screen (or use the shortcut, which has the app icon)
+```
+
+`setup.bat` puts a **PC Console Turbo GT** shortcut in this folder and in the Start menu. Pin it to the taskbar from there. To make or remove shortcuts yourself:
+
+```
+.venv\Scripts\python shortcuts.py             # this folder + Start menu
+.venv\Scripts\python shortcuts.py --startup   # also start the launcher when you sign in
+.venv\Scripts\python shortcuts.py --remove    # remove them all
+```
+
+For development, run `.venv\Scripts\python main.py --windowed --debug`. `--debug` opens devtools.
+
+## Controls
+
+| Action        | Xbox  | PlayStation | Keyboard           |
+|---------------|-------|-------------|--------------------|
+| Move          | D-pad / left stick | D-pad / left stick | Arrows |
+| Play / select | A     | ✕           | Enter              |
+| Back          | B     | ○           | Esc                |
+| Game options / clear filters | X | □ | X               |
+| Favorite      | Y     | △           | F                  |
+| Switch page (Home / Library / Game Management) | LB/RB | L1/R1 | Q / E |
+| Menu          | ☰ / View | Options  | Tab                |
+
+The mouse also works. The cursor hides itself when idle. The button prompts change to match the last controller you used.
+
+## Custom games in config.json
+
+Games added from the menu are saved in `config.json`. You can also edit the file by hand and then choose **Refresh library**:
+
+```json
+{
+  "custom_games": [
+    { "name": "RetroArch", "exe": "C:\\RetroArch\\retroarch.exe", "args": "-f", "steam_appid": 1118310 },
+    { "name": "Some Store App", "uri": "shell:AppsFolder\\Publisher.App_xxxx!App",
+      "install_dir": "C:\\XboxGames\\SomeGame" }
+  ],
+  "hidden": []
+}
+```
+
+- `steam_appid` (optional) borrows that game's Steam artwork and details.
+- `install_dir` (optional) lets the launcher detect when the game is running and when it exits.
+- Press X on a game to **Hide** it, or to **Remove from launcher** if you added it yourself. **Show hidden games** in the menu brings hidden games back.
+
+## Stores
+
+Nothing about stores is set up per PC. Each store's app registers a link type with Windows when it's installed (steam://, battlenet:// and so on), and the launcher looks for those, so it finds the same stores on any PC.
+
+- **Steam, Epic, GOG and the Xbox app:** their installed games are listed automatically.
+- **Battle.net, EA app, Ubisoft Connect and Rockstar Games Launcher:** these don't share their game lists. Their games are found by **Search this PC for games**, which looks in the usual game folders on every drive.
+
+**Menu › Stores** shows every store and whether it's installed on this PC. It also shows how many of its games are in the library. Games added from a store's usual folder, such as `D:\Blizzard\...`, count towards that store. For each store you can:
+
+- **Show its games:** turn this off to hide that store's games everywhere. Nothing is uninstalled.
+- **Open** the store's app.
+- **Find its games on this PC**, for stores that don't share their game list.
+
+On a PC's first launch, a welcome screen says how many games were found and from which stores. It also names the stores that need a search and offers to run it.
+
+## Game Management: owned games that aren't installed
+
+The **Game Management** page, next to Library, lists the games you own in Steam, Epic and GOG but haven't installed, with box art and the store each one came from. Each row also has a one-line description and a line of facts: genre, release year, Metacritic score, single-player or multiplayer, co-op and controller support. These come from the same Steam and GOG lookups as the Home screen details. The first time, they fill in row by row in the background, about one game a second, because Steam limits how fast its store can be asked; after that they're cached. A game you own in more than one store appears once, with a badge per store. Press A to open the store's install page; if you own the game in several stores, you pick one first. The store filter at the top narrows the list, and Y refreshes it. When you come back to the launcher after installing, the library refreshes on its own.
+
+Where the lists come from, all read from files the stores keep on this PC:
+
+- **Epic:** the Epic launcher's catalog cache.
+- **GOG:** GOG Galaxy's database. This needs GOG Galaxy installed.
+- **Steam:** Steam keeps no readable list of owned games. The launcher takes the games Steam keeps library art for, then asks Steam's store which of them are games (not DLC, demos or tools) and what they're called. The first scan takes a few seconds; the answers are saved in `data/steam_apps.json`.
+
+The Xbox app, Battle.net, EA app and Ubisoft Connect keep their owned-games lists online only, so their games can't be listed.
+
+## Games that ask for admin rights
+
+Some games show Windows' "Do you want to allow this app to make changes?" prompt every time they start. Windows doesn't let any program answer that prompt for you. Instead, press X on the game and turn on **Always allow admin rights**. Windows asks one last time; approve it with a mouse or Alt+Y. From then on the launcher starts that game through a Windows scheduled task set to run with full rights, so the prompt doesn't appear. The tasks are in Task Scheduler under **PC Console Turbo GT**, one per game, and they never run on their own. Turning the option off deletes the task.
+
+This works for games the launcher starts from their own .exe: games you added and GOG games. Steam, Epic and Xbox app games start through their store app, which the launcher can't elevate.
+
+## Custom artwork
+
+Put images in an `art/` folder named `<name>_<kind>.<ext>`. `<name>` is the game's name in lowercase with dashes, such as `diablo` or `borderlands-3`. `<kind>` is one of:
+
+- `portrait`: the 2:3 tile art
+- `hero`: the wide background
+- `logo`: a transparent PNG
+- `header`: a fallback background
+
+For example, `art/diablo_portrait.jpg`. These images take priority over downloaded art.
+
+## Logo and icon
+
+`ui/logo.svg` is the logo: a TV with a controller on screen and the PC tower beside it. It's drawn in one colour with see-through cutouts. The UI paints it white on dark themes and black on light ones, in the top bar and on every boot screen. `assets/icon.ico` is the window, taskbar and shortcut icon: the same mark in white with a black outline. After editing the logo, rebuild the icon with `tools\make_icon.py`. That script needs Pillow and Microsoft Edge.
+
+## Layout
+
+```
+main.py               window + API used by the UI
+launcher/scanners.py  Steam / Epic / GOG / Xbox app / custom game discovery
+launcher/discover.py  finding games in folders and on every drive
+launcher/owned.py     owned-but-not-installed games for the Game Management page
+launcher/stores.py    which store apps are installed, opening them
+launcher/artwork.py   art lookup, download and cache
+launcher/metadata.py  descriptions, genres, scores, features
+launcher/monitors.py  display list with real monitor names
+launcher/winsys.py    launching, process watching, focus, window icon, power actions
+shortcuts.py          Start menu / folder / sign-in shortcuts
+tools/make_icon.py    rebuilds assets/icon.ico from ui/logo.svg
+ui/                   index.html, style.css, app.js (UI), input.js (gamepad/keyboard),
+                      sfx.js (UI sounds), music.js (ambient music),
+                      themes.js + themes.css (themes, boot screens, jingles)
+```
