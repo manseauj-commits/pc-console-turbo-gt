@@ -369,7 +369,15 @@ body.booting .view, body.booting #hints { opacity: 0; }
 #own-head { position: absolute; top: 6.4rem; left: 4rem; right: 4rem; display: flex; align-items: center; gap: 2.5rem; }
 #own-head h2 { margin: 0; font-size: 2rem; font-weight: 700; white-space: nowrap; }
 #own-count { color: var(--muted); font-weight: 500; font-size: 1.3rem; margin-left: .4rem; }
-#own-stores { display: flex; gap: .6rem; flex-wrap: wrap; }
+#own-stores { display: flex; align-items: center; gap: .7rem; min-width: 0; }
+#own-stores .chips {
+  flex: 0 1 auto; min-width: 0; display: flex; gap: .5rem; padding: .3rem .6rem; overflow: hidden; scroll-behavior: smooth;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 .6rem, #000 calc(100% - .6rem), transparent);
+}
+#own-stores .chip { flex: none; }
+#own-stores .chip.selected { background: var(--sel-bg); color: var(--sel-fg); }
+.own-art.store-art { display: grid; place-items: center; background: linear-gradient(160deg, rgba(var(--fg-rgb),.22), rgba(var(--fg-rgb),.06)); }
+.own-art.store-art span { font-size: 1.2rem; font-weight: 800; letter-spacing: .04em; color: var(--text); }
 #own-stores .n { opacity: .6; font-weight: 500; margin-left: .3rem; }
 #own-wrap {
   position: absolute; top: 10.5rem; left: 0; right: 0; bottom: 4.2rem;
@@ -408,6 +416,7 @@ body.booting .view, body.booting #hints { opacity: 0; }
 .pill.src-steam { background: rgba(102, 192, 244, .3); }
 .pill.src-epic { background: rgba(200, 200, 200, .28); }
 .pill.src-gog { background: rgba(170, 90, 230, .35); }
+.pill.src-local { background: rgba(240, 170, 60, .35); }
 .own-go { display: none; align-items: center; gap: .6rem; font-size: 1.05rem; font-weight: 600; white-space: nowrap; }
 .own-row.focused .own-go { display: inline-flex; }
 .own-note { color: var(--muted); font-size: 1.2rem; margin: 2rem 0; }

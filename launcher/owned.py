@@ -19,7 +19,7 @@ import sqlite3
 import time
 import urllib.parse
 
-from . import artwork, scanners, vdf
+from . import artwork, installers, scanners, vdf
 
 log = logging.getLogger('launcher.owned')
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,12 +61,7 @@ def _norm(name):
 
 # ---------------------------------------------------------------- Epic
 def epic(installed_ids):
-    path = os.path.join(PROGRAMDATA, 'Epic', 'EpicGamesLauncher', 'Data', 'Catalog', 'catcache.bin')
-    try:
-        with open(path, 'rb') as f:
-            items = json.loads(base64.b64decode(f.read()))
-    except (OSError, ValueError):
-        return []
+    items = scanners.epic_catalog().values()
     out = []
     for it in items:
         cats = {c.get('path') for c in it.get('categories', [])}
@@ -84,7 +79,7 @@ def epic(installed_ids):
             'store_id': f'epic:{apps[0]}',
             'portrait': imgs.get('DieselGameBoxTall') or imgs.get('Thumbnail'),
             'wide': imgs.get('DieselGameBox'),
-            'install': f'com.epicgames.launcher://apps/{ns}%3A{cid}%3A{apps[0]}?action=install',
+            'install': scanners._epic_uri(ns, cid, apps[0], 'install'),
             'hint': {'description': _clean(it.get('description')) if _fix_marks(it.get('description') or '') != title else '',
                      'developer': it.get('developer') or ''},
         })
@@ -230,9 +225,17 @@ def steam(installed_ids):
 
 
 # ---------------------------------------------------------------- all stores
-def scan(installed_games, stores_off=()):
+def local(folders):
+    """Game installers in the user's own folders, shaped like a store's owned games."""
+    return [{'name': f['name'], 'source': 'local', 'store_id': f'local:{scanners.slug(f["name"])}',
+             'portrait': None, 'wide': None, 'install': f['path'], 'hint': {}}
+            for f in installers.scan(folders)]
+
+
+def scan(installed_games, stores_off=(), installer_folders=()):
     """One entry per game, merged across stores: {id, name, stores: [{source, install}], portrait, wide}.
-    Games already in the library (by store id or by name) are left out."""
+    Games already in the library (by store id or by name) are left out. Installers found in the
+    user's folders count as one more store, 'local'."""
     installed_ids = {g['id'] for g in installed_games}
     installed_names = {_norm(g['name']) for g in installed_games}
     found = []
@@ -243,8 +246,13 @@ def scan(installed_games, stores_off=()):
             found.extend(fn(installed_ids))
         except Exception:  # one broken store shouldn't hide the others
             log.exception('owned games: %s failed', fn.__name__)
+    if installer_folders:
+        try:
+            found.extend(local(installer_folders))
+        except Exception:
+            log.exception('owned games: installer folders failed')
     merged = {}
-    for f in sorted(found, key=lambda x: ('steam', 'epic', 'gog').index(x['source'])):
+    for f in sorted(found, key=lambda x: ('steam', 'epic', 'gog', 'local').index(x['source'])):
         key = _norm(f['name'])
         if not key or key in installed_names:
             continue

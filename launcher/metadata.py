@@ -114,6 +114,8 @@ def fetch_all(games, on_update, force=False, pace=0.3, stop=None):
             appid = appid or artwork.steam_search(game['name'])
             if appid:
                 data = _from_steam(appid) or data
+                if data and not data.get('steam_appid'):
+                    data['steam_appid'] = str(appid)  # lets the UI show Steam box art for games with none
         if not data and hint.get('description'):  # the store's own blurb, when nothing better turned up
             desc = hint['description']
             if len(desc) > 320:

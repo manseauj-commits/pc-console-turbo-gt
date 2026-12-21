@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const SOURCES = { steam: 'Steam', epic: 'Epic', gog: 'GOG', xbox: 'Xbox', custom: 'PC' };
+const SOURCES = { steam: 'Steam', epic: 'Epic', gog: 'GOG', xbox: 'Xbox', custom: 'PC', local: 'Installer' };
 
 const S = {
   games: [],
@@ -45,6 +45,7 @@ const DemoApi = {
   async install_owned() { return true; },
   async get_stores() { return [{ id: 'steam', name: 'Steam', installed: true, on: true, scanned: true, owned: true, games: 6 }, { id: 'battlenet', name: 'Battle.net', installed: true, on: true, scanned: false, owned: false, games: 0 }, { id: 'ea', name: 'EA app', installed: false, on: true, scanned: false, owned: false, games: 0 }]; },
   async set_store() { return true; }, async open_store() { return true; },
+  async get_installer_folders() { return []; }, async uninstall_info() { return null; }, async uninstall_game() { return true; }, async is_installed() { return true; }, async open_settings_apps() { return true; }, async add_installer_folder() { return null; }, async remove_installer_folder() { return true; },
 };
 
 // Python pushes events here: art downloads, game start/exit.
@@ -119,8 +120,7 @@ function glyph(action) {
 function renderHints() {
   let list;
   if (S.modal) list = [['a', 'Select'], ['b', 'Back']];
-  else if (S.view === 'manage') list = S.own.zone === 'stores' ? [['a', 'Show'], ['y', 'Refresh'], ['b', 'Home'], ['menu', 'Menu']]
-    : [...(S.own.items.length ? [['a', 'Install']] : []), ['y', 'Refresh'], ['b', 'Home'], ['menu', 'Menu']];
+  else if (S.view === 'manage') list = [...(S.own.items.length ? [['a', S.own.items[0].storeLink ? 'Open' : 'Install']] : []), ['y', 'Refresh'], ['b', 'Home'], ['menu', 'Menu']];
   else if (S.view === 'library' && S.lib.zone === 'filters') list = [['a', 'Change'], ...(LIB_FILTERS.some(filterActive) ? [['x', 'Clear filters']] : []), ['b', 'Home'], ['menu', 'Menu']];
   else if (S.view === 'home' && S.home.zone === 'genres') list = [['a', 'Show games'], ['menu', 'Menu']];
   else {
@@ -505,15 +505,18 @@ function gridColumns() {
 }
 
 // ================================================================= game management: owned, not installed
-const STORE_ORDER = ['steam', 'epic', 'gog'];
+const STORE_ORDER = ['steam', 'epic', 'gog', 'local'];
+// short names for the store filter chips
+const STORE_SHORT = { xbox: 'Xbox', battlenet: 'Battle.net', ea: 'EA', ubisoft: 'Ubisoft', rockstar: 'Rockstar' };
 async function openManage(refresh) {
   const O = S.own;
   if (O.state === 'loading') return;
   if (O.state === 'ready' && !refresh) { renderManage(true); return; }
   O.state = 'loading';
   renderManage();
-  const res = await api.get_owned();
+  const [res, stores] = await Promise.all([api.get_owned(), api.get_stores()]);
   O.games = (res && res.games) || [];
+  O.storeInfo = (stores || []).filter(st => st.installed && st.on);
   O.state = res && res.ok ? 'ready' : 'error';
   O.zone = 'list';  // while loading there were no rows, so focus sat on the store chips
   O.error = res && res.error;
@@ -524,19 +527,31 @@ function renderManage(keepFocus) {
   const O = S.own;
   const counts = {};
   O.games.forEach(g => g.stores.forEach(st => { counts[st.source] = (counts[st.source] || 0) + 1; }));
-  O.stores = [['all', 'All stores', O.games.length], ...STORE_ORDER.filter(k => counts[k]).map(k => [k, SOURCES[k], counts[k]])];
+  // Steam, Epic and GOG list what you own; every other store you have gets a chip too,
+  // which offers to open that store's own library (their owned lists stay online)
+  const info = O.storeInfo || [];
+  const extra = info.filter(st => !st.owned).map(st => [st.id, STORE_SHORT[st.id] || st.name, null]);
+  O.stores = [['all', 'All stores', O.games.length],
+    ...STORE_ORDER.filter(k => counts[k] || info.some(st => st.id === k)).map(k => [k, k === 'local' ? 'Installers' : SOURCES[k], counts[k] || 0]), ...extra];
   if (!O.stores.some(([k]) => k === O.store)) O.store = 'all';
-  $('#own-stores').innerHTML = '';
+  const bar = $('#own-stores');
+  bar.innerHTML = `<span class="trig" data-act="lt">${glyph('lt')}</span><div class="chips"></div><span class="trig" data-act="rt">${glyph('rt')}</span>`;
+  const chips = bar.querySelector('.chips');
+  let sel = null;
   O.stores.forEach(([k, label, n], i) => {
     const c = document.createElement('button');
     c.className = 'chip' + (k === O.store ? ' selected' : '');
-    c.innerHTML = `${esc(label)} <span class="n">${n}</span>`;
-    bindPointer(c, () => focusManage('stores', i), () => { setOwnStore(i); });
-    $('#own-stores').appendChild(c);
+    c.innerHTML = `<span class="t">${esc(label)}${n === null ? '' : ` <span class="n">${n}</span>`}</span>`;
+    bindPointer(c, () => setOwnStore(i), () => setOwnStore(i));
+    chips.appendChild(c);
+    if (k === O.store) sel = c;
   });
+  if (sel) chips.scrollLeft = Math.max(0, sel.offsetLeft + sel.offsetWidth / 2 - chips.clientWidth / 2);
   const prevId = keepFocus && O.items[O.index] && O.items[O.index].id;
-  O.items = O.games.filter(g => O.store === 'all' || g.stores.some(st => st.source === O.store));
-  $('#own-count').textContent = O.state === 'ready' ? O.items.length : '';
+  const online = extra.find(([k]) => k === O.store);
+  O.items = online ? [{ id: 'store:' + online[0], storeLink: info.find(st => st.id === online[0]) }]
+    : O.games.filter(g => O.store === 'all' || g.stores.some(st => st.source === O.store));
+  $('#own-count').textContent = O.state === 'ready' && !online ? O.items.length : '';
   const list = $('#own-list');
   list.innerHTML = '';
   if (O.state === 'loading') list.innerHTML = '<p class="own-note">Looking through your Steam, Epic and GOG libraries…</p>';
@@ -546,22 +561,35 @@ function renderManage(keepFocus) {
     const row = document.createElement('div');
     row.className = 'own-row';
     row.dataset.id = g.id;
-    paintOwnRow(row, g);
+    if (g.storeLink) paintStoreRow(row, g.storeLink); else paintOwnRow(row, g);
     bindPointer(row, () => focusManage('list', i), () => installOwned(g));
     list.appendChild(row);
   });
-  if (O.state === 'ready') {
+  if (O.state === 'ready' && !online) {
     const note = document.createElement('p');
     note.className = 'own-note small';
-    note.textContent = 'The Xbox app, Battle.net, EA app and Ubisoft Connect keep their owned-games lists online only, so their games can\'t be listed here.';
+    note.textContent = extra.length
+      ? `${extra.map(([k]) => info.find(st => st.id === k).name).join(', ').replace(/, ([^,]*)$/, ' and $1')} keep${extra.length === 1 ? 's' : ''} the list of games you own online, so ${extra.length === 1 ? 'it has' : 'each has'} a filter above that opens the store instead.`
+      : 'Only Steam, Epic and GOG share the list of games you own with other apps.';
     list.appendChild(note);
   }
   const idx = prevId ? O.items.findIndex(g => g.id === prevId) : -1;
-  focusManage(O.items.length ? O.zone : 'stores', O.zone === 'stores' ? O.stores.findIndex(([k]) => k === O.store) : Math.max(idx, keepFocus ? Math.min(O.index, O.items.length - 1) : 0), true);
+  focusManage('list', Math.max(idx, keepFocus ? Math.min(O.index, O.items.length - 1) : 0), true);
+}
+// A store that keeps your owned games online: one row that opens its library.
+function paintStoreRow(row, st) {
+  row.classList.add('store-link');
+  row.innerHTML =
+    `<div class="own-art store-art"><span>${esc(st.name.replace(/ (app|Connect|Launcher)$/, '').slice(0, 2).toUpperCase())}</span></div>` +
+    `<div class="own-info"><div class="own-name">Open ${esc(st.name)}</div>` +
+    `<div class="own-desc">${esc(st.name)} keeps the list of games you own online and doesn't share it with other apps. Open it to browse and install them.</div>` +
+    (st.games ? `<div class="own-facts"><span class="pill">${st.games} installed game${st.games === 1 ? '' : 's'} in your library</span></div>` : '') + `</div>` +
+    `<div class="own-go">${glyph('a')}Open</div>`;
 }
 function paintOwnRow(row, g) {
   const m = g.meta || {};
   const fallback = `background:linear-gradient(160deg,hsl(${hue(g.name)} 45% 32%),hsl(${(hue(g.name) + 40) % 360} 50% 14%))`;
+  const portrait = g.portrait || (m.steam_appid ? `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${m.steam_appid}/library_600x900.jpg` : null);
   // one line of facts: store, genres, year, critic score, how you play it
   const facts = [];
   const genres = genresOf(g).slice(0, 2);
@@ -570,7 +598,7 @@ function paintOwnRow(row, g) {
   if (m.metacritic) facts.push(`<span class="feat">Metacritic <span class="score ${m.metacritic >= 75 ? '' : m.metacritic >= 50 ? 'mid' : 'low'}">${m.metacritic}</span></span>`);
   (m.features || []).forEach(f => facts.push(`<span class="feat">${tagIcon(f)}${esc(f)}</span>`));
   row.innerHTML =
-    `<div class="own-art" style="${fallback}">${g.portrait ? `<img src="${esc(g.portrait)}" loading="lazy" onerror="this.remove()">` : ''}</div>` +
+    `<div class="own-art" style="${fallback}">${portrait ? `<img src="${esc(portrait)}" loading="lazy" onerror="this.remove()">` : ''}</div>` +
     `<div class="own-info"><div class="own-name">${esc(g.name)}</div>` +
     (m.description ? `<div class="own-desc">${esc(m.description)}</div>` : '') +
     `<div class="own-facts">${g.stores.map(st => `<span class="pill src-${st.source}">${SOURCES[st.source]}</span>`).join('')}` +
@@ -578,18 +606,15 @@ function paintOwnRow(row, g) {
     `<div class="own-go">${glyph('a')}Install</div>`;
 }
 function focusManage(zone, i, silent) {
-  const O = S.own, chips = $('#own-stores').children, rows = $('#own-list').querySelectorAll('.own-row');
-  if (zone === 'list' && !rows.length) zone = 'stores';
-  const list = zone === 'stores' ? chips : rows;
-  i = Math.max(0, Math.min(i, list.length - 1));
-  const changed = zone !== O.zone || i !== (zone === 'stores' ? O.chipIndex : O.index);
-  if (changed && !silent) Sfx.play('move');
-  O.zone = zone;
-  if (zone === 'stores') O.chipIndex = i; else O.index = i;
-  [...chips].forEach((c, j) => c.classList.toggle('focused', zone === 'stores' && j === i));
-  [...rows].forEach((r, j) => r.classList.toggle('focused', zone === 'list' && j === i));
-  if (zone === 'list' && rows[i]) scrollIntoViewIfNeeded(rows[i], { block: 'nearest' });
-  const g = O.items[zone === 'list' ? i : 0];
+  // the store filter is driven by the triggers, so focus only ever moves through the rows
+  const O = S.own, rows = $('#own-list').querySelectorAll('.own-row');
+  i = Math.max(0, Math.min(i, rows.length - 1));
+  if (i !== O.index && !silent) Sfx.play('move');
+  O.zone = 'list';
+  O.index = i;
+  [...rows].forEach((r, j) => r.classList.toggle('focused', j === i));
+  if (rows[i]) scrollIntoViewIfNeeded(rows[i], { block: 'nearest' });
+  const g = O.items[i] && !O.items[i].storeLink ? O.items[i] : null;
   setBackground(g ? { name: g.name, art: { hero: g.wide || undefined, portrait: g.portrait || undefined } } : null);
   renderHints();
 }
@@ -598,41 +623,58 @@ function setOwnStore(i) {
   if (!st || st[0] === O.store) return;
   O.store = st[0];
   O.index = 0;
-  Sfx.play('move');
+  Sfx.play('tab');
   renderManage();
-  focusManage('stores', i, true);
   $('#own-wrap').scrollTop = 0;
 }
 function installOwned(g) {
+  if (g.storeLink) {
+    const st = g.storeLink;
+    Sfx.play('select');
+    toast(`Opening ${st.name}…`);
+    api.open_store(st.id).then(ok => { if (!ok) { Sfx.play('error'); toast(`Couldn't open ${st.name}`); } });
+    return;
+  }
   if (g.stores.length === 1) return startInstall(g, g.stores[0]);
   openModal(`Install ${g.name}`, 'You own this game in more than one store. Install it from:',
     g.stores.map(st => ({ label: SOURCES[st.source], action: () => startInstall(g, st) })));
 }
 async function startInstall(g, st) {
   Sfx.play('select');
-  toast(`Opening ${SOURCES[st.source]} to install ${g.name}…`);
+  const local = st.source === 'local';
+  toast(local ? `Starting the installer for ${g.name}…` : `Opening ${SOURCES[st.source]} to install ${g.name}…`);
   const ok = await api.install_owned(st.install);
-  if (!ok) { Sfx.play('error'); toast(`Couldn't open ${SOURCES[st.source]}. Is it installed?`); return; }
+  if (!ok) { Sfx.play('error'); toast(local ? `Couldn't start the installer for ${g.name}` : `Couldn't open ${SOURCES[st.source]}. Is it installed?`); return; }
   S.own.installing = Date.now();
+  S.own.installingLocal = local ? g.name : null;
 }
 // Back from the store app: pick up anything that finished installing.
 window.addEventListener('focus', async () => {
   if (!S.own.installing || Date.now() - S.own.installing < 5000) return;
+  const localName = S.own.installingLocal;
+  S.own.installing = 0;
+  S.own.installingLocal = null;
   await loadLibrary();
   if (S.view === 'manage') openManage(true);
   else S.own.state = 'idle';
+  // A game installed from a local installer belongs to no store, so nothing reports it:
+  // look for it on this PC and offer to add it.
+  if (localName) {
+    const found = await api.find_games() || [];
+    const key = localName.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const match = found.filter(c => {
+      const n = c.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      return n && (n === key || n.includes(key) || key.includes(n));
+    });
+    if (match.length) showPickList(match, '');
+  }
 });
 function manageInput(action) {
   const O = S.own;
   if (action === 'b') { Sfx.play('back'); setView('home'); return; }
   if (action === 'y') { Sfx.play('select'); openManage(true); return; }
-  if (O.zone === 'stores') {
-    if (action === 'left') setOwnStore(O.chipIndex - 1);
-    else if (action === 'right') setOwnStore(O.chipIndex + 1);
-    else if ((action === 'down' || action === 'a') && O.items.length) focusManage('list', 0);
-    return;
-  }
-  if (action === 'up') { if (O.index === 0) focusManage('stores', O.stores.findIndex(([k]) => k === O.store)); else focusManage('list', O.index - 1); }
+  if (action === 'lt' || action === 'rt') { setOwnStore(O.stores.findIndex(([k]) => k === O.store) + (action === 'rt' ? 1 : -1)); return; }
+  if (action === 'up') focusManage('list', O.index - 1);
   else if (action === 'down') focusManage('list', O.index + 1);
   else if (action === 'a' && O.items[O.index]) installOwned(O.items[O.index]);
 }
@@ -729,6 +771,7 @@ function gameOptions(g) {
   if (g.can_elevate) {
     items.push({ label: 'Always allow admin rights', sub: g.elevated ? 'On' : 'Off', action: () => toggleElevated(g) });
   }
+  items.push({ label: 'Uninstall', sub: '›', action: () => confirmUninstall(g) });
   if (g.source === 'custom') {
     items.push({ label: 'Remove from launcher', sub: 'Added by you', action: async () => {
       await api.remove_custom(g.id);
@@ -744,6 +787,42 @@ function gameOptions(g) {
   }
   openModal(g.name, '', items);
 }
+
+// Uninstalling goes through the game's store or its own uninstaller, which asks the user to confirm.
+async function confirmUninstall(g) {
+  const back = () => gameOptions(g);
+  const plan = await api.uninstall_info(g.id);
+  if (!plan) {
+    openModal(`Uninstall ${g.name}`, "The launcher can't find an uninstaller for this game, or the folder it's in. Uninstall it from Windows Settings > Installed apps.",
+      [{ label: 'Open Installed apps', action: () => api.open_settings_apps() }, { label: 'Back', action: back }], { back });
+    return;
+  }
+  openModal(`Uninstall ${g.name}?`, plan.label, [
+    { label: plan.how === 'folder' ? 'Open its folder' : plan.how === 'epic' ? 'Open Epic' : plan.how === 'xbox' ? 'Open Installed apps' : 'Uninstall',
+      danger: plan.how !== 'folder', action: async () => {
+        Sfx.play('select');
+        if (!await api.uninstall_game(g.id)) { Sfx.play('error'); toast(`Couldn't start uninstalling ${g.name}`); return; }
+        S.uninstalling = { game: g, at: Date.now() };
+      } },
+    { label: 'Cancel', action: back },
+  ], { back });
+  S.modal.index = 1;  // start on Cancel, so a double press of A can't uninstall
+  renderModal();
+}
+// Back from an uninstaller: refresh, and for a game added by hand whose folder is gone, offer to remove it.
+window.addEventListener('focus', async () => {
+  const u = S.uninstalling;
+  if (!u || Date.now() - u.at < 4000) return;
+  S.uninstalling = null;
+  await loadLibrary();
+  S.own.state = 'idle';
+  if (u.game.source === 'custom' && !await api.is_installed(u.game.id)) {
+    openModal(`${u.game.name} was uninstalled`, 'It was added to the launcher by hand. Remove it from the launcher too?', [
+      { label: 'Remove from launcher', primary: true, action: async () => { await api.remove_custom(u.game.id); dropGame(u.game); toast(`${u.game.name} removed`); } },
+      { label: 'Keep it', action: () => {} },
+    ]);
+  }
+});
 
 // Games that ask "Do you want to allow this app to make changes?" on every start. Windows won't let
 // anything answer that prompt for the user, but it does allow a one-time approval (see launcher/elevate.py).
@@ -886,8 +965,40 @@ async function storesMenu(back, focusId) {
     sub: st.installed ? (st.on ? 'On' : 'Off') + '  ›' : '',
     action: () => storeMenu(st, self(st.id)),
   }));
+  const folders = await api.get_installer_folders();
+  const n = folders.reduce((t, f) => t + f.count, 0);
+  items.push({ id: 'installers', label: 'Game installers',
+    detail: folders.length ? `${folders.length} folder${folders.length === 1 ? '' : 's'} · ${n} installer${n === 1 ? '' : 's'}` : 'Folders of installers for games that aren\'t from a store',
+    sub: '›', action: () => installerFolders(self('installers')) });
   openModal('Stores', 'Stores found on this PC. Steam, Epic, GOG and the Xbox app list their games on their own; the others need a search of this PC.', items, { wide: true, back });
-  S.modal.index = Math.max(0, list.findIndex(st => st.id === focusId));
+  S.modal.index = Math.max(0, focusId === 'installers' ? items.length - 1 : list.findIndex(st => st.id === focusId));
+  renderModal();
+}
+// Folders of game installers: their games are listed on the Game Management page under Installers.
+async function installerFolders(back, focusPath) {
+  const folders = await api.get_installer_folders();
+  const self = path => () => installerFolders(back, path);
+  const items = folders.map(f => ({
+    label: f.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || f.path,
+    detail: (f.found ? `${f.count} installer${f.count === 1 ? '' : 's'}` : "Can't find this folder (is the drive connected?)") + ` · ${f.path}`,
+    sub: 'Remove',
+    action: () => openModal('Remove this folder?', `Installers in ${f.path} stop showing on the Game Management page. Nothing is deleted.`, [
+      { label: 'Remove', action: async () => { await api.remove_installer_folder(f.path); S.own.state = 'idle'; toast('Folder removed'); installerFolders(back); } },
+      { label: 'Cancel', action: self(f.path) },
+    ], { back: self(f.path) }),
+  }));
+  items.push({ label: 'Add a folder…', detail: 'Each subfolder, or each installer file in it, counts as one game', primary: !folders.length,
+    action: async () => {
+      const f = await api.add_installer_folder();
+      if (!f) return installerFolders(back);
+      S.own.state = 'idle';
+      toast(`${f.count} installer${f.count === 1 ? '' : 's'} found. They're on the Game Management page.`);
+      installerFolders(back, f.path);
+    } });
+  openModal('Game installers',
+    "Folders where you keep installers for games that don't come from a store (GOG offline installers, discs, other downloads). Games not yet installed are listed on the Game Management page, where A runs the installer.",
+    items, { wide: true, back });
+  S.modal.index = Math.max(0, folders.findIndex(f => f.path === focusPath));
   renderModal();
 }
 function storeMenu(st, back) {

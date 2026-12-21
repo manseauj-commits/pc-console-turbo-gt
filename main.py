@@ -10,7 +10,7 @@ import time
 
 import webview
 
-from launcher import artwork, discover, elevate, metadata, monitors, owned, scanners, stores, winsys
+from launcher import artwork, discover, elevate, installers, metadata, monitors, owned, scanners, stores, uninstall, winsys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -300,7 +300,8 @@ class Api:
         if not self._all_games:
             self.get_library()
         try:
-            found = owned.scan(self._all_games, self._stores_off())
+            found = owned.scan(self._all_games, self._stores_off(), self._installer_folders())
+            self._local_installers = {st['install'] for m in found for st in m['stores'] if st['source'] == 'local'}
         except Exception as e:
             logging.getLogger('launcher').exception('owned games scan failed')
             return {'ok': False, 'error': str(e), 'games': []}
@@ -314,7 +315,7 @@ class Api:
         Slower pacing than the library: there can be hundreds, and Steam rate-limits its store API."""
         if getattr(self, '_owned_thread', None) and self._owned_thread.is_alive():
             return
-        todo = [m for m in found if m['art_hint']]
+        todo = [m for m in found if m['art_hint'] or any(st['source'] == 'local' for st in m['stores'])]
 
         def run():
             metadata.fetch_all(todo, lambda gid, data: self._emit('owned-meta', {'id': gid, 'meta': data}), pace=1.0)
@@ -323,8 +324,10 @@ class Api:
         self._owned_thread.start()
 
     def install_owned(self, uri):
-        """Open the store's install page for a game, and step aside so the store window shows."""
-        if not uri.startswith(('steam://install/', 'com.epicgames.launcher://apps/', 'goggalaxy://openGameView/')):
+        """Open the store's install page for a game (or run a local installer), and step aside so it shows."""
+        stores = uri.startswith(('steam://install/', 'com.epicgames.launcher://apps/', 'goggalaxy://openGameView/'))
+        local = uri in getattr(self, '_local_installers', set())  # only installers the last scan found
+        if not (stores or local):
             return False
         try:
             os.startfile(uri)
@@ -333,6 +336,69 @@ class Api:
             return False
         if self._window:
             threading.Timer(1.5, self._window.minimize).start()
+        return True
+
+    # ------------------------------------------------------------ uninstalling
+    def _find(self, gid):
+        return next((g for g in self._all_games if g['id'] == gid), None) or self._games.get(gid)
+
+    def uninstall_info(self, gid):
+        """How a game would be uninstalled, to show before asking: {how, label}, or None."""
+        g = self._find(gid)
+        return uninstall.plan(g) if g else None
+
+    def uninstall_game(self, gid):
+        """Start uninstalling a game. The store or the uninstaller asks the user to confirm."""
+        g = self._find(gid)
+        try:
+            ok = bool(g) and uninstall.run(g)
+        except OSError as e:
+            logging.getLogger('launcher').warning('uninstall %s: %s', gid, e)
+            return False
+        if ok and self._window:
+            threading.Timer(1.5, self._window.minimize).start()
+        return ok
+
+    def open_settings_apps(self):
+        """Windows Settings at Installed apps, for games the launcher can't uninstall itself."""
+        os.startfile('ms-settings:appsfeatures')
+        if self._window:
+            threading.Timer(1.5, self._window.minimize).start()
+        return True
+
+    def is_installed(self, gid):
+        """Whether a game's folder is still there (for games no store tracks)."""
+        g = self._find(gid)
+        return bool(g and g.get('install_dir') and os.path.isdir(g['install_dir']))
+
+    # ------------------------------------------------------------ installer folders
+    def _installer_folders(self):
+        return [f for f in self._state.get('settings', {}).get('installer_folders', []) if os.path.isdir(f)]
+
+    def get_installer_folders(self):
+        """The folders searched for game installers, each with how many it holds."""
+        out = []
+        for f in self._state.get('settings', {}).get('installer_folders', []):
+            ok = os.path.isdir(f)
+            out.append({'path': f, 'found': ok, 'count': len(installers.scan([f])) if ok else 0})
+        return out
+
+    def add_installer_folder(self):
+        """Pick a folder of game installers. Returns its entry, or None if the dialog was cancelled."""
+        picked = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        if not picked:
+            return None
+        path = os.path.normpath(picked[0] if isinstance(picked, (list, tuple)) else picked)
+        folders = self._state.setdefault('settings', {}).setdefault('installer_folders', [])
+        if os.path.normcase(path) not in {os.path.normcase(f) for f in folders}:
+            folders.append(path)
+            self._save()
+        return {'path': path, 'found': True, 'count': len(installers.scan([path]))}
+
+    def remove_installer_folder(self, path):
+        settings = self._state.setdefault('settings', {})
+        settings['installer_folders'] = [f for f in settings.get('installer_folders', []) if f != path]
+        self._save()
         return True
 
     def list_displays(self):

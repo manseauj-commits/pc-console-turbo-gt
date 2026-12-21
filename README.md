@@ -43,7 +43,7 @@ For development, run `.venv\Scripts\python main.py --windowed --debug`. `--debug
 | Game options / clear filters | X | □ | X               |
 | Favorite      | Y     | △           | F                  |
 | Switch page (Home / Library / Game Management) | LB/RB | L1/R1 | Q / E |
-| Previous / next genre on Home | LT/RT | L2/R2 | Z / C |
+| Previous / next genre (Home) or store (Game Management) | LT/RT | L2/R2 | Z / C |
 | Menu          | ☰ / View | Options  | Tab                |
 
 The mouse also works. The cursor hides itself when idle. The button prompts change to match the last controller you used.
@@ -84,15 +84,33 @@ On a PC's first launch, a welcome screen says how many games were found and from
 
 ## Game Management: owned games that aren't installed
 
-The **Game Management** page, next to Library, lists the games you own in Steam, Epic and GOG but haven't installed, with box art and the store each one came from. Each row also has a one-line description and a line of facts: genre, release year, Metacritic score, single-player or multiplayer, co-op and controller support. These come from the same Steam and GOG lookups as the Home screen details. The first time, they fill in row by row in the background, about one game a second, because Steam limits how fast its store can be asked; after that they're cached. A game you own in more than one store appears once, with a badge per store. Press A to open the store's install page; if you own the game in several stores, you pick one first. The store filter at the top narrows the list, and Y refreshes it. When you come back to the launcher after installing, the library refreshes on its own.
+The **Game Management** page, next to Library, lists the games you own in Steam, Epic and GOG but haven't installed, with box art and the store each one came from. Each row also has a one-line description and a line of facts: genre, release year, Metacritic score, single-player or multiplayer, co-op and controller support. These come from the same Steam and GOG lookups as the Home screen details. The first time, they fill in row by row in the background, about one game a second, because Steam limits how fast its store can be asked; after that they're cached. A game you own in more than one store appears once, with a badge per store. Press A to open the store's install page; if you own the game in several stores, you pick one first. The store filter at the top narrows the list; step through it with the triggers (LT/RT, L2/R2, or Z/C). Every other store app you have (Xbox, Battle.net, EA, Ubisoft, Rockstar) gets a filter too: those apps keep the list of games you own online and don't share it, so their filter shows a single row that opens the store's own library instead. Y refreshes the list. When you come back to the launcher after installing, the library refreshes on its own.
 
 Where the lists come from, all read from files the stores keep on this PC:
 
-- **Epic:** the Epic launcher's catalog cache.
+- **Epic:** the Epic launcher's catalog cache. Both the classic launcher (in `ProgramData`) and the 2026 launcher (in `%LOCALAPPDATA%\com.epicgames.eglv2`) are read, for installed games too.
 - **GOG:** GOG Galaxy's database. This needs GOG Galaxy installed.
 - **Steam:** Steam keeps no readable list of owned games. The launcher takes the games Steam keeps library art for, then asks Steam's store which of them are games (not DLC, demos or tools) and what they're called. The first scan takes a few seconds; the answers are saved in `data/steam_apps.json`.
 
-The Xbox app, Battle.net, EA app and Ubisoft Connect keep their owned-games lists online only, so their games can't be listed.
+The Xbox app, Battle.net, EA app, Ubisoft Connect and the Rockstar launcher keep their owned-games lists online only (or encrypted), so their games can't be listed.
+
+### Game installers
+
+For games that don't come from a store, such as GOG offline installers, disc images or other downloads, you can point the launcher at the folders where you keep the installers: **Menu › Stores › Game installers › Add a folder**. Each subfolder counts as one game, named after the folder, and the best setup file inside it is its installer. An installer file sitting directly in the folder also counts as one game, named after the file (`setup_the_witcher_3_wild_hunt_4.04_(64bit).exe` becomes "The Witcher 3 Wild Hunt"). `.exe`, `.msi` and `.iso` files count; redistributables like `vcredist` or DirectX are skipped.
+
+Games that aren't installed yet are listed on the Game Management page under **Installers**, with details and box art looked up by name. A game you also own in a store gets both badges. Press A to run the installer. When you come back to the launcher, it searches this PC for the newly installed game and offers to add it to your library. The launcher only runs installers it found in your folders.
+
+## Uninstalling games
+
+**Uninstall** in a game's options (X) removes it the way its store expects, after a confirmation that starts on Cancel:
+
+- **Steam:** Steam's own uninstall prompt.
+- **Epic:** opens the Epic launcher, which has no link that starts an uninstall; uninstall from the game's ⋯ menu there.
+- **Xbox app:** opens Windows Settings at Installed apps.
+- **Everything else** (GOG, Battle.net, EA, Ubisoft, Rockstar, games installed from an installer): the game's own uninstaller, found in the Windows list of installed programs by install folder, then by name. A launcher's uninstaller in a parent folder never counts, so uninstalling a Rockstar game can't remove the Rockstar launcher.
+- Games with no uninstaller open their folder, to delete by hand.
+
+When you come back, the library refreshes. A game you added by hand whose folder is gone is offered for removal from the launcher.
 
 ## Games that ask for admin rights
 
@@ -122,6 +140,8 @@ main.py               window + API used by the UI
 launcher/scanners.py  Steam / Epic / GOG / Xbox app / custom game discovery
 launcher/discover.py  finding games in folders and on every drive
 launcher/owned.py     owned-but-not-installed games for the Game Management page
+launcher/installers.py game installers in your own folders
+launcher/uninstall.py  uninstalling games through their store or their own uninstaller
 launcher/stores.py    which store apps are installed, opening them
 launcher/artwork.py   art lookup, download and cache
 launcher/metadata.py  descriptions, genres, scores, features

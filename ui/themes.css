@@ -65,26 +65,28 @@ body[data-theme="ps1"] .bumper .glyph { background: linear-gradient(180deg, #5a5
 /* home genre filter: the controller's Select / Start keys - small dark rubber keys
    with the name printed underneath on the grey plastic; the chosen one is pressed in */
 body[data-theme="ps1"] #home-genres { bottom: 18.6rem; }
-body[data-theme="ps1"] #home-genres .chips { gap: 1.3rem; padding: .3rem .8rem .2rem; }
+body[data-theme="ps1"] #own-stores .n { margin-left: .25rem; opacity: .55; }
+body[data-theme="ps1"] #home-genres .chips, body[data-theme="ps1"] #own-stores .chips { gap: 1.3rem; padding: .3rem .8rem .2rem; }
 body[data-theme="ps1"] #home-genres .chip,
-body[data-theme="ps1"] #home-genres .chip.selected {
+body[data-theme="ps1"] #own-stores .chip,
+body[data-theme="ps1"] #home-genres .chip.selected, body[data-theme="ps1"] #own-stores .chip.selected {
   display: flex; flex-direction: column; align-items: center; gap: .32rem; padding: 0;
   background: none; box-shadow: none; transform: none; color: #3a3b42;
   font: 400 .8rem/1 Arial, sans-serif; letter-spacing: .04em; text-transform: uppercase;
 }
-body[data-theme="ps1"] #home-genres .chip::before {
+body[data-theme="ps1"] #home-genres .chip::before, body[data-theme="ps1"] #own-stores .chip::before {
   content: ''; width: 2.4rem; height: 1.05rem; border-radius: .3rem .3rem .4rem .4rem;
   background: linear-gradient(180deg, #4a4b52, #26272c 70%);
   box-shadow: inset 0 .08rem 0 rgba(255,255,255,.25), 0 .14rem 0 #17181b, 0 .25rem .35rem rgba(0,0,0,.3), 0 0 0 .2rem rgba(0,0,0,.07);
   transition: transform .1s, box-shadow .1s;
 }
-body[data-theme="ps1"] #home-genres .chip.selected { color: #111; font-weight: 700; }
-body[data-theme="ps1"] #home-genres .chip.selected::before {
+body[data-theme="ps1"] #home-genres .chip.selected, body[data-theme="ps1"] #own-stores .chip.selected { color: #111; font-weight: 700; }
+body[data-theme="ps1"] #home-genres .chip.selected::before, body[data-theme="ps1"] #own-stores .chip.selected::before {
   transform: translateY(.12rem);
   background: linear-gradient(180deg, #2c2d33, #1c1d21);
   box-shadow: inset 0 .1rem .2rem rgba(0,0,0,.6), 0 .03rem 0 #17181b, 0 0 0 .2rem rgba(0,0,0,.1), 0 0 .55rem .15rem rgba(47,107,224,.45);
 }
-body[data-theme="ps1"] #home-genres .chip.selected .t { border-bottom: .14rem solid var(--p-blue); padding-bottom: .1rem; }
+body[data-theme="ps1"] #home-genres .chip.selected .t, body[data-theme="ps1"] #own-stores .chip.selected .t { border-bottom: .14rem solid var(--p-blue); padding-bottom: .1rem; }
 /* the trigger hints read like the moulded L / R marks on the controller's shoulders */
 body[data-theme="ps1"] .trig .glyph { background: linear-gradient(180deg, #dcdcd8, #b4b4b0); color: #55565e; box-shadow: var(--raised); border-radius: .6rem .6rem .3rem .3rem; }
 

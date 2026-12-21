@@ -1,4 +1,5 @@
 """Discover installed games from Steam, Epic, GOG and the user's custom list."""
+import base64
 import glob
 import json
 import os
@@ -102,11 +103,58 @@ def steam_local_art(appid):
 
 
 # ---------------------------------------------------------------- Epic
+# The Epic Games Launcher keeps its data in one of two places. The classic launcher used
+# ProgramData (one .item manifest per install, catalog in catcache.bin). The newer launcher
+# (2026, "eglv2") keeps an append-only installations.jsonl and a catalog-cache.json in
+# %LOCALAPPDATA%\com.epicgames.eglv2. Both are read; the newer one wins where they overlap.
+EPIC_V1 = os.path.join(os.environ.get('PROGRAMDATA', r'C:\ProgramData'), 'Epic', 'EpicGamesLauncher', 'Data')
+EPIC_V2 = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'com.epicgames.eglv2')
+
+
+def epic_catalog():
+    """Every catalog item the Epic launcher has cached for this account, keyed by item id."""
+    items = {}
+    try:
+        with open(os.path.join(EPIC_V1, 'Catalog', 'catcache.bin'), 'rb') as f:
+            for it in json.loads(base64.b64decode(f.read())):
+                items[it.get('id')] = it
+    except (OSError, ValueError):
+        pass
+    try:
+        with open(os.path.join(EPIC_V2, 'cache', 'prod', 'catalog-cache.json'), encoding='utf-8') as f:
+            for k, v in (json.load(f).get('items') or {}).items():
+                it = v.get('item') if isinstance(v, dict) else None
+                if it:
+                    items[it.get('id') or k] = it
+    except (OSError, ValueError, AttributeError):
+        pass
+    return items
+
+
+def _epic_uri(ns, cid, app, action):
+    return f'com.epicgames.launcher://apps/{ns}%3A{cid}%3A{app}?action={action}' + ('&silent=true' if action == 'launch' else '')
+
+
+def _epic_v2_installs():
+    """installations.jsonl is a log: the last line per installationId is its current state."""
+    state = {}
+    try:
+        with open(os.path.join(EPIC_V2, 'installations.jsonl'), encoding='utf-8') as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if d.get('installationId'):
+                    state[d['installationId']] = d
+    except OSError:
+        return []
+    return [d for d in state.values() if d.get('complete') and not d.get('deleted') and d.get('artifactId')]
+
+
 def scan_epic():
-    mdir = os.path.join(os.environ.get('PROGRAMDATA', r'C:\ProgramData'),
-                        'Epic', 'EpicGamesLauncher', 'Data', 'Manifests')
-    games = []
-    for item in glob.glob(os.path.join(mdir, '*.item')):
+    games = {}
+    for item in glob.glob(os.path.join(EPIC_V1, 'Manifests', '*.item')):
         try:
             with open(item, encoding='utf-8') as f:
                 m = json.load(f)
@@ -118,16 +166,31 @@ def scan_epic():
         if m.get('MainGameAppName', m.get('AppName')) != m.get('AppName'):
             continue  # DLC
         ns, cid, app = m.get('CatalogNamespace'), m.get('CatalogItemId'), m.get('AppName')
-        uri = f'com.epicgames.launcher://apps/{ns}%3A{cid}%3A{app}?action=launch&silent=true'
-        games.append({
+        games[app] = {
             'id': f'epic:{app}',
             'name': m.get('DisplayName', app),
             'source': 'epic',
             'install_dir': m.get('InstallLocation'),
-            'launch': {'type': 'uri', 'target': uri},
+            'launch': {'type': 'uri', 'target': _epic_uri(ns, cid, app, 'launch')},
             'art_hint': {},
-        })
-    return games
+        }
+    installs = _epic_v2_installs()
+    catalog = epic_catalog() if installs else {}
+    for d in installs:
+        app, ns, cid = d['artifactId'], d.get('namespace'), d.get('itemId')
+        it = catalog.get(cid) or {}
+        cats = {c.get('path') for c in it.get('categories', [])}
+        if (cats and 'games' not in cats) or (it.get('mainGameItem') or {}).get('id'):
+            continue  # software or DLC
+        games[app] = {
+            'id': f'epic:{app}',
+            'name': it.get('title') or app,
+            'source': 'epic',
+            'install_dir': d.get('dir'),
+            'launch': {'type': 'uri', 'target': _epic_uri(ns, cid, app, 'launch')},
+            'art_hint': {},
+        }
+    return list(games.values())
 
 
 # ---------------------------------------------------------------- GOG
