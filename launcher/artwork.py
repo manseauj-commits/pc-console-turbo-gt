@@ -215,6 +215,57 @@ def steam_search(name):
     return None
 
 
+def steam_candidates(name, limit=8):
+    """Steam games whose name looks like this one: [{appid, name}], best matches first."""
+    from .installers import _expand  # FF7 -> Final Fantasy VII, GTA V -> Grand Theft Auto V
+    clean = _expand(re.sub(r'[™®©]', '', name).strip())
+    queries = [clean, re.sub(r'\s+', ' ', re.sub(r"[^\w\s']", ' ', clean)).strip(),
+               re.split(r'\s*[:\-–(]\s*', clean)[0].strip()]
+    out, seen = [], set()
+    for q in dict.fromkeys(q for q in queries if len(q) >= 2):
+        res = _get_json('https://store.steampowered.com/api/storesearch/?term=' + urllib.parse.quote(q) + '&cc=us&l=en')
+        for it in (res or {}).get('items', []):
+            appid = str(it.get('id'))
+            if appid not in seen and it.get('type', 'app') == 'app':
+                seen.add(appid)
+                out.append({'appid': appid, 'name': it.get('name', '')})
+        if len(out) >= limit:
+            break
+    target = _norm(clean)
+    extra = re.compile(r'soundtrack|\bost\b|\bdemo\b|artbook|\bdlc\b|season pass|redkit|gamepack|playtest|\bkit\b|costume|upgrade|bundle|\bpack\b', re.I)
+    out.sort(key=lambda c: (_norm(c['name']) != target, bool(extra.search(c['name']))))  # exact name first, extras last
+    return out[:limit]
+
+
+def pinned_appid(game_id):
+    """The Steam game the user picked for this game with "Fix artwork & details", if any."""
+    return _load_index().get(game_id, {}).get('pinned')
+
+
+def current_appid(game_id):
+    e = _load_index().get(game_id, {})
+    return e.get('pinned') or e.get('steam_appid')
+
+
+def reset(game_id, appid=None):
+    """Forget a game's art (user overrides are copied back in on the next fetch) and,
+    with appid, tie it to that Steam game from now on."""
+    base = _safe(game_id) + '_'
+    if os.path.isdir(CACHE):
+        for f in os.listdir(CACHE):
+            if f.startswith(base) and f[len(base):].split('.')[0] in KINDS:
+                try:
+                    os.remove(os.path.join(CACHE, f))
+                except OSError:
+                    pass
+    idx = _load_index()
+    entry = {k: v for k, v in idx.get(game_id, {}).items() if k not in ('checked', 'ms_store')}
+    if appid:
+        entry['pinned'] = entry['steam_appid'] = str(appid)
+    idx[game_id] = entry
+    _save_index(idx)
+
+
 def _from_steam_cdn(game_id, appid, missing):
     for kind in list(missing):
         for file in STEAM_FILES[kind]:
@@ -234,6 +285,17 @@ def _from_steam_cdn(game_id, appid, missing):
         if _accept(game_id, 'header', data, 'jpg'):
             _store(game_id, 'header', data=data, ext='jpg')
             missing.discard('header')
+
+
+def steam_portrait(game_id, appid):
+    """Download a game's Steam box art into the cache; its URL, or None. Newer apps only have hashed paths."""
+    if _cached(game_id).get('portrait'):
+        return _cached(game_id)['portrait']
+    missing = {'portrait'}
+    _from_steam_cdn(game_id, appid, missing)
+    if missing:
+        _from_steam_assets(game_id, appid, missing)
+    return _cached(game_id).get('portrait')
 
 
 # Battle.net product codes, as GOG Galaxy's gamesdb knows them.
@@ -394,10 +456,12 @@ def fetch_all(games, on_update, force=False):
         recent = entry.get('v') == LOOKUP_VERSION and time.time() - entry.get('checked', 0) < RETRY_AFTER
         if missing and (force or not recent):
             hint = game.get('art_hint', {})
+            if entry.get('pinned'):  # the user picked the Steam game by hand: use only that
+                hint = {'steam_appid': entry['pinned']}
             appid = hint.get('steam_appid')
             if missing and hint.get('gog_id'):
                 _from_gog(gid, hint['gog_id'], missing)
-            bnet = BATTLENET.get(_norm(game['name']))
+            bnet = None if entry.get('pinned') else BATTLENET.get(_norm(game['name']))
             if missing and bnet:
                 _from_gog(gid, bnet, missing, platform='battlenet')
             if missing and not appid:
@@ -413,7 +477,7 @@ def fetch_all(games, on_update, force=False):
                 _from_steam_assets(gid, appid, missing)
             if missing and appid:  # gamesdb mirrors Steam games too, and often has the logo Steam hides
                 _from_gog(gid, appid, missing, platform='steam')
-            if missing & {'portrait', 'hero', 'header'}:
+            if missing & {'portrait', 'hero', 'header'} and not entry.get('pinned'):
                 product = entry.get('ms_store') or _ms_store_search(game['name'])
                 if product:
                     _from_ms_store(gid, product, missing)

@@ -10,13 +10,14 @@ import time
 
 import webview
 
-from launcher import artwork, discover, elevate, installers, metadata, monitors, owned, scanners, stores, uninstall, winsys
+from launcher import artwork, discover, drives, elevate, installers, metadata, monitors, owned, scanners, steamlink, stores, uninstall, winsys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(ROOT, 'config.json')
 STATE = os.path.join(ROOT, 'data', 'state.json')
 TITLE = 'PC Console Turbo GT'
 ICON = os.path.join(ROOT, 'assets', 'icon.ico')
+STEAM_DIR = os.path.join(ROOT, 'data', 'steam')
 
 DEFAULT_CONFIG = {
     'custom_games': [],
@@ -56,6 +57,8 @@ class Api:
         self._all_games = []
         if not os.path.exists(CONFIG):
             _write_json(CONFIG, DEFAULT_CONFIG)
+        # which disks are SSDs or hard drives takes PowerShell a couple of seconds: learn it now
+        threading.Thread(target=drives.warm, daemon=True).start()
 
     # ------------------------------------------------------------ helpers
     def _save(self):
@@ -79,6 +82,7 @@ class Api:
             'difficulty': s.get('difficulty'),
             'can_elevate': elevate.supported(g.get('launch')),
             'elevated': bool(s.get('elevated')),
+            'steam_share': bool(s.get('steam_share')),
         }
 
     def _emit(self, event, payload):
@@ -107,6 +111,7 @@ class Api:
         off = self._stores_off()
         games = [g for g in self._all_games if g['id'] not in hidden and stores.store_of(g) not in off]
         self._games = {g['id']: g for g in games}
+        self._write_share_specs()
         self._start_art(force=rescan)
         meta = metadata.all_cached()
         return {
@@ -121,7 +126,10 @@ class Api:
         launched_at = time.time()
         logging.getLogger('launcher.session').info('launching %s (%s)', g['name'], g['launch'].get('target'))
         try:
-            if self._gstate(gid).get('elevated') and elevate.exists(gid):
+            run_id = self._share_run_id(gid)
+            if run_id:  # through Steam, so Steam shows friends what's being played
+                os.startfile(f'steam://rungameid/{run_id}')
+            elif self._gstate(gid).get('elevated') and elevate.exists(gid):
                 elevate.run(gid)  # starts as admin with no prompt (see launcher/elevate.py)
             else:
                 winsys.launch(g['launch'])
@@ -194,6 +202,218 @@ class Api:
             s.pop('hidden', None)
         self._save()
         return True
+
+    # ------------------------------------------------------------ fixing a game's art and details
+    def fix_search(self, gid, query=None):
+        """Steam games that might be this one, for the user to pick from."""
+        g = self._games.get(gid)
+        if not g:
+            return {'current': None, 'results': []}
+        current = artwork.current_appid(gid) or (g.get('art_hint') or {}).get('steam_appid')
+        try:
+            results = artwork.steam_candidates((query or g['name']).strip())
+        except Exception:
+            logging.getLogger('launcher').exception('fix search %s', gid)
+            results = []
+        return {'current': str(current) if current else None, 'results': results}
+
+    def fix_game(self, gid, appid=None):
+        """Download a game's art and details again, from the Steam game the user picked (or by name)."""
+        g = self._games.get(gid)
+        if not g:
+            return False
+        artwork.reset(gid, appid)
+
+        def run():
+            try:
+                artwork.fetch_all([g], lambda i, urls: self._emit('art', {'id': i, 'art': urls}), force=True)
+                metadata.fetch_all([g], lambda i, data: self._emit('meta', {'id': i, 'meta': data}), force=True, pace=0)
+            except Exception:
+                logging.getLogger('launcher').exception('fix %s', gid)
+            self._emit('fix-done', {'id': gid, 'art': artwork.urls_for(g), 'meta': metadata.get(gid) or {}})
+
+        threading.Thread(target=run, daemon=True).start()
+        return True
+
+    # ------------------------------------------------------------ Steam account, friends, sharing
+    def _steam(self):
+        return self._state.setdefault('steam', {})
+
+    def steam_account(self):
+        """The Steam account signed in on this PC (from Steam's files), and whether a Web API key is set."""
+        u = steamlink.current_user()
+        if not u:
+            return {'linked': False, 'installed': bool(scanners.steam_root())}
+        avatar = None
+        if u['avatar_file']:
+            dst = os.path.join(ROOT, 'ui', 'cache', 'steam', u['steamid'] + '.png')
+            try:
+                if not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(u['avatar_file']):
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(u['avatar_file'], dst)
+                avatar = f'cache/steam/{u["steamid"]}.png?v={int(os.path.getmtime(dst))}'
+            except OSError:
+                pass
+        return {'linked': True, 'steamid': u['steamid'], 'name': u['name'], 'avatar': avatar,
+                'has_key': bool(self._steam().get('api_key'))}
+
+    def set_steam_key(self, key):
+        """Check a Steam Web API key against the signed-in account and keep it (on this PC only)."""
+        key = (key or '').strip()
+        u = steamlink.current_user()
+        if not key:
+            self._steam().pop('api_key', None)
+            self._save()
+            return {'ok': True}
+        if not u:
+            return {'ok': False, 'error': 'Sign in to Steam on this PC first.'}
+        if len(key) != 32 or any(c not in '0123456789abcdefABCDEF' for c in key):
+            return {'ok': False, 'error': 'A Steam Web API key is 32 letters and numbers (0-9, A-F).'}
+        try:
+            me = steamlink.check_key(key, u['steamid'])
+        except steamlink.SteamError as e:
+            return {'ok': False, 'error': str(e)}
+        self._steam()['api_key'] = key
+        self._save()
+        self._friends_cache = None
+        return {'ok': True, 'me': me}
+
+    def steam_friends(self, fresh=False):
+        """Friends with their status (needs the API key), or the ones Steam remembers locally."""
+        u = steamlink.current_user()
+        if not u:
+            return {'ok': False, 'error': 'No Steam account is signed in on this PC.', 'friends': [], 'live': False}
+        cache = getattr(self, '_friends_cache', None)
+        if cache and not fresh and time.time() - cache[0] < 45:
+            return cache[1]
+        key = self._steam().get('api_key')
+        if key:
+            try:
+                me, friends = steamlink.friends(key, u['steamid'])
+                res = {'ok': True, 'live': True, 'me': me, 'friends': friends}
+            except steamlink.SteamError as e:
+                res = {'ok': False, 'live': False, 'error': str(e), 'friends': steamlink.local_friends(u)}
+        else:
+            res = {'ok': True, 'live': False, 'friends': steamlink.local_friends(u)}
+        self._friends_cache = (time.time(), res)
+        return res
+
+    def steam_open(self, what, steamid=''):
+        steamid = ''.join(c for c in str(steamid) if c.isdigit())
+        target = {'chat': f'steam://friends/message/{steamid}', 'profile': f'steam://url/SteamIDPage/{steamid}',
+                  'friends': 'steam://open/friends', 'apikey': 'https://steamcommunity.com/dev/apikey'}.get(what)
+        if not target or (what in ('chat', 'profile') and not steamid):
+            return False
+        try:
+            os.startfile(target)
+        except OSError:
+            return False
+        if self._window:
+            threading.Timer(1.5, self._window.minimize).start()
+        return True
+
+    @staticmethod
+    def _exe_of(g):
+        spec = g.get('launch') or {}
+        if spec.get('type') != 'cmd':
+            return None
+        t = spec.get('target', '').strip()
+        if t.startswith('"'):
+            return t[1:].split('"', 1)[0]
+        low = t.lower()
+        return t[:low.index('.exe') + 4] if '.exe' in low else t
+
+    def _share_run_id(self, gid):
+        if not self._gstate(gid).get('steam_share'):
+            return None
+        return self._steam().get('run_ids', {}).get(gid)
+
+    def _write_share_specs(self):
+        """Launch details for steamrun.py, which Steam starts for shared games."""
+        folder = os.path.join(STEAM_DIR, 'games')
+        for gid in self._steam().get('ours', []):
+            g = self._games.get(gid)
+            if not g:
+                continue
+            spec = {'name': g['name'], 'launch': g['launch'], 'install_dir': g.get('install_dir'),
+                    'elevated': bool(self._gstate(gid).get('elevated'))}
+            path = os.path.join(folder, artwork._safe(gid) + '.json')
+            if _read_json(path, None) != spec:
+                _write_json(path, spec)
+
+    def _art_files(self, gid):
+        out = {}
+        for kind, url in artwork.urls_for({'id': gid}).items():
+            out[kind] = os.path.join(artwork.CACHE, url.split('cache/art/', 1)[-1].split('?', 1)[0])
+        return out
+
+    def steam_share_list(self):
+        """Non-Steam games, and whether each is shown to Steam friends when played."""
+        u = steamlink.current_user()
+        out = []
+        for g in sorted(self._games.values(), key=lambda g: g['name'].lower()):
+            if g['source'] == 'steam':
+                continue
+            own = bool(u and steamlink.existing_shortcut(u, self._exe_of(g)))
+            out.append({'id': g['id'], 'name': g['name'], 'shared': bool(self._gstate(g['id']).get('steam_share')), 'own': own})
+        return {'linked': bool(u), 'running': steamlink.steam_running(), 'games': out}
+
+    def set_steam_share(self, gids, restart=False):
+        """Show exactly these non-Steam games to Steam friends when played. Games with a Steam shortcut
+        of the user's own use it; the rest get one the launcher adds, which needs Steam closed while
+        its shortcuts file is written: with Steam running, nothing changes unless restart is True."""
+        u = steamlink.current_user()
+        if not u:
+            return {'ok': False, 'error': 'No Steam account is signed in on this PC.'}
+        gids = [gid for gid in dict.fromkeys(gids) if gid in self._games and self._games[gid]['source'] != 'steam']
+        st = self._steam()
+        run_ids, ours_before = st.setdefault('run_ids', {}), set(st.get('ours', []))
+        own_ids, ours = {}, {}
+        for gid in gids:
+            rid = steamlink.existing_shortcut(u, self._exe_of(self._games[gid]))
+            if rid:
+                own_ids[gid] = rid
+            else:
+                ours[gid] = self._games[gid]['name']
+        changed = set(ours) != ours_before
+        added = set(ours) - ours_before
+        running = steamlink.steam_running()
+        if added and running and not restart:
+            return {'ok': False, 'needs_restart': True, 'count': len(added)}
+        if changed and not running or (changed and restart):
+            st['ours'] = list(ours)
+            self._write_share_specs()
+            if running and not steamlink.stop_steam():
+                return {'ok': False, 'error': "Steam didn't close. Close it yourself and try again."}
+            try:
+                ids = steamlink.sync_shortcuts(u, ours, os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'),
+                                               os.path.join(ROOT, 'steamrun.py'), os.path.join(STEAM_DIR, 'backups'),
+                                               self._art_files)
+            except Exception as e:
+                logging.getLogger('launcher').exception('steam shortcuts')
+                if running:
+                    steamlink.start_steam()
+                return {'ok': False, 'error': f"Couldn't update Steam's shortcuts: {e}"}
+            if running:
+                steamlink.start_steam()
+                if self._window:
+                    threading.Timer(6, lambda: winsys.bring_to_front(TITLE)).start()
+        else:  # nothing to write now (turning games off while Steam runs leaves their shortcut until next time)
+            ids = {gid: run_ids[gid] for gid in ours if gid in run_ids}
+        run_ids.clear()
+        run_ids.update(own_ids)
+        run_ids.update(ids)
+        for gid, s in self._state['games'].items():
+            s.pop('steam_share', None)
+        for gid in gids:
+            if gid in run_ids:
+                self._gstate(gid)['steam_share'] = True
+        self._save()
+        return {'ok': True, 'restarted': bool(changed and running), 'shared': [g for g in gids if g in run_ids]}
+
+    # ------------------------------------------------------------ drives
+    def get_drives(self):
+        return drives.list_drives()
 
     # ------------------------------------------------------------ stores
     def _stores_off(self):
@@ -306,6 +526,8 @@ class Api:
             logging.getLogger('launcher').exception('owned games scan failed')
             return {'ok': False, 'error': str(e), 'games': []}
         meta = metadata.all_cached()
+        for m in found:  # box art downloaded earlier for games no store gave art for (installers)
+            m['portrait'] = m['portrait'] or artwork.urls_for(m).get('portrait')
         self._fetch_owned_meta(found)
         return {'ok': True, 'games': [{**{k: v for k, v in m.items() if k != 'art_hint'}, 'meta': meta.get(m['id'])}
                                       for m in found]}
@@ -319,6 +541,19 @@ class Api:
 
         def run():
             metadata.fetch_all(todo, lambda gid, data: self._emit('owned-meta', {'id': gid, 'meta': data}), pace=1.0)
+            # games with no store art (installers): fetch the Steam box art their details pointed to
+            for m in found:
+                appid = (metadata.get(m['id']) or {}).get('steam_appid')
+                if m['portrait'] or not appid:
+                    continue
+                try:
+                    url = artwork.steam_portrait(m['id'], appid)
+                except Exception:
+                    logging.getLogger('launcher').exception('box art for %s', m['name'])
+                    continue
+                if url:
+                    m['portrait'] = url
+                    self._emit('owned-meta', {'id': m['id'], 'meta': metadata.get(m['id']), 'portrait': url})
 
         self._owned_thread = threading.Thread(target=run, daemon=True)
         self._owned_thread.start()

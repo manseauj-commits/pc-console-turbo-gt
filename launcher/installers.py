@@ -16,7 +16,12 @@ MAX_DEPTH = 3
 NOT_INSTALLER = re.compile(
     r'vc_?redist|vcredist|directx|dxsetup|dxwebsetup|dotnet|ndp\d|netfx|physx|oalinst|openal|ue4prereq|'
     r'uninst|unins\d|crashreport|updater|patch|readme|autorun|launcher_?helper|easyanticheat|eac_?setup|'
-    r'battleye|_commonredist|redist', re.I)
+    r'battleye|_commonredist|redist|quicksfv|md5|\bsfv\b|checksum|verify', re.I)
+# a download still in progress: its installer isn't usable yet
+PARTIAL = ('.part', '.crdownload', '.partial', '.download', '.!qb', '.!ut', '.aria2')
+# short forms in download names that store searches don't know
+ABBREV = {'FF': 'Final Fantasy', 'GTA': 'Grand Theft Auto', 'RDR': 'Red Dead Redemption', 'MGS': 'Metal Gear Solid'}
+ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI']
 PREFERRED = re.compile(r'^(setup|install|installer)\b|setup\.exe$|install\.exe$|^setup_', re.I)
 
 
@@ -34,6 +39,27 @@ def _candidates(folder):
             if f.lower().endswith(EXTS) and not NOT_INSTALLER.search(f):
                 out.append(os.path.join(dirpath, f))
     return out
+
+
+def _downloading(folder):
+    """True while any file in the folder (or one level down) is an unfinished download."""
+    for dirpath, dirnames, filenames in os.walk(folder):
+        if any(f.lower().endswith(PARTIAL) for f in filenames):
+            return True
+        if _depth(folder, dirpath) >= 1:
+            dirnames[:] = []
+    return False
+
+
+def _expand(name):
+    """'CRISIS CORE: FF7: REUNION' -> 'CRISIS CORE: FINAL FANTASY VII: REUNION'."""
+    def sub(m):
+        full, num = ABBREV[m.group(1).upper()], m.group(2)
+        if num.isdigit() and int(num) < len(ROMAN) and m.group(1).upper() == 'FF':
+            num = ROMAN[int(num)]
+        full = f'{full} {num}'
+        return full.upper() if name.isupper() else full
+    return re.sub(r'\b(FF|GTA|RDR|MGS)\s?(\d+|[IVX]+)\b', sub, name, flags=re.I)
 
 
 def _best(folder):
@@ -61,7 +87,7 @@ def name_from_file(filename):
     n = re.sub(r'\s+', ' ', n).strip(' -')
     if n and (n.islower() or n.isupper()):
         n = n.title()
-    return n
+    return _expand(n)
 
 
 def name_from_folder(folder):
@@ -69,7 +95,7 @@ def name_from_folder(folder):
     n = re.sub(r'[\s_\-]+v?\d+(\.\d+)+.*$', '', n, flags=re.I)
     n = re.sub(r'[_]+', ' ', n)
     n = re.sub(r'\s*-\s+', ': ', n)
-    return re.sub(r'\s+', ' ', n).strip(' :-')
+    return _expand(re.sub(r'\s+', ' ', n).strip(' :-'))
 
 
 def scan(folders):
@@ -82,7 +108,7 @@ def scan(folders):
             continue
         for e in entries:
             if e.is_dir():
-                if NOT_INSTALLER.search(e.name):
+                if NOT_INSTALLER.search(e.name) or _downloading(e.path):
                     continue
                 path, name = _best(e.path), name_from_folder(e.path)
             elif e.is_file() and e.name.lower().endswith(EXTS) and not NOT_INSTALLER.search(e.name):

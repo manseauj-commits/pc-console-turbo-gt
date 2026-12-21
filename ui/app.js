@@ -34,7 +34,7 @@ const DemoApi = {
     return { settings: { sounds: true }, games: names.map((n, i) => ({ id: 'demo:' + i, name: n, source: src[i % 4], art: {}, last_played: i < 3 ? Date.now() / 1000 - i * 90000 : 0, playtime: i * 4000, favorite: i === 2 })) };
   },
   async launch() { return { ok: true }; },
-  async set_favorite() { return true; }, async hide_game() { return true; }, async unhide_all() { return true; },
+  async set_favorite() { return true; }, async steam_account() { return { linked: true, name: 'Player', avatar: '', has_key: false }; }, async steam_friends() { return { ok: true, live: false, friends: [] }; }, async steam_open() { return true; }, async set_steam_key() { return { ok: false, error: 'Demo' }; }, async steam_share_list() { return { games: [] }; }, async set_steam_share() { return { ok: true, shared: [] }; }, async fix_search() { return { current: null, results: [] }; }, async fix_game() { return true; }, async hide_game() { return true; }, async unhide_all() { return true; },
   async set_setting() { return true; }, async power(a) { toast(`(demo) ${a}`); return true; },
   async list_displays() { return [{ device: 'd1', name: 'Demo display', width: 1920, height: 1080, primary: true, current: true }]; },
   async move_to_display() { return true; },
@@ -45,7 +45,7 @@ const DemoApi = {
   async install_owned() { return true; },
   async get_stores() { return [{ id: 'steam', name: 'Steam', installed: true, on: true, scanned: true, owned: true, games: 6 }, { id: 'battlenet', name: 'Battle.net', installed: true, on: true, scanned: false, owned: false, games: 0 }, { id: 'ea', name: 'EA app', installed: false, on: true, scanned: false, owned: false, games: 0 }]; },
   async set_store() { return true; }, async open_store() { return true; },
-  async get_installer_folders() { return []; }, async uninstall_info() { return null; }, async uninstall_game() { return true; }, async is_installed() { return true; }, async open_settings_apps() { return true; }, async add_installer_folder() { return null; }, async remove_installer_folder() { return true; },
+  async get_drives() { return [{ letter: 'C', label: 'System', kind: 'nvme', total: 1e12, free: 1.9e11 }, { letter: 'E', label: 'Games', kind: 'hdd', total: 4e12, free: 2.9e12 }]; }, async get_installer_folders() { return []; }, async uninstall_info() { return null; }, async uninstall_game() { return true; }, async is_installed() { return true; }, async open_settings_apps() { return true; }, async add_installer_folder() { return null; }, async remove_installer_folder() { return true; },
 };
 
 // Python pushes events here: art downloads, game start/exit.
@@ -56,6 +56,14 @@ window.launcherEvent = (type, data) => {
     g.art = data.art;
     document.querySelectorAll(`.tile[data-id="${CSS.escape(g.id)}"]`).forEach(el => paintTile(el, g));
     if (currentGame() === g) showGame(g, true);
+  } else if (type === 'fix-done') {
+    const g = S.byId[data.id];
+    if (!g) return;
+    g.art = data.art; g.meta = data.meta;
+    document.querySelectorAll(`.tile[data-id="${CSS.escape(g.id)}"]`).forEach(el => paintTile(el, g));
+    if (currentGame() === g) showGame(g, true);
+    const got = [data.art.portrait && 'box art', data.meta.description && 'details'].filter(Boolean);
+    toast(got.length ? `${g.name}: ${got.join(' and ')} updated` : `Nothing found for ${g.name}. Try another match.`);
   } else if (type === 'meta') {
     const g = S.byId[data.id];
     if (!g) return;
@@ -65,14 +73,17 @@ window.launcherEvent = (type, data) => {
     const g = S.own.games.find(x => x.id === data.id);
     if (!g) return;
     g.meta = data.meta;
+    if (data.portrait) g.portrait = data.portrait;
     const row = document.querySelector(`.own-row[data-id="${CSS.escape(g.id)}"]`);
     if (row) paintOwnRow(row, g);
   } else if (type === 'game-started') {
+    setTimeout(() => refreshSteam(true), 20000);  // Steam takes a few seconds to report it
     if (S.launching && S.launching.id === data.id) {
       $('#launching').classList.add('running');
       $('#launch-status').textContent = 'Playing';
     }
   } else if (type === 'game-exited') {
+    setTimeout(() => refreshSteam(true), 3000);
     Object.assign(S.byId[data.id] || {}, data.game);
     hideLaunching();
     const g = S.byId[data.id];
@@ -91,6 +102,12 @@ function fmtDuration(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
   if (h) return m ? `${h}h ${m}m` : `${h}h`;
   return `${Math.max(m, 1)}m`;
+}
+function fmtBytes(n) {
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 995 && i < u.length - 1) { n /= 1000; i++; }
+  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1).replace(/\.0$/, '')} ${u[i]}`;
 }
 function fmtAgo(ts) {
   if (!ts) return '';
@@ -511,9 +528,10 @@ const STORE_SHORT = { xbox: 'Xbox', battlenet: 'Battle.net', ea: 'EA', ubisoft: 
 async function openManage(refresh) {
   const O = S.own;
   if (O.state === 'loading') return;
-  if (O.state === 'ready' && !refresh) { renderManage(true); return; }
+  if (O.state === 'ready' && !refresh) { renderManage(true); renderDrives(); return; }
   O.state = 'loading';
   renderManage();
+  renderDrives();
   const [res, stores] = await Promise.all([api.get_owned(), api.get_stores()]);
   O.games = (res && res.games) || [];
   O.storeInfo = (stores || []).filter(st => st.installed && st.on);
@@ -522,6 +540,31 @@ async function openManage(refresh) {
   O.error = res && res.error;
   renderManage(true);
   if (refresh) toast(`Found ${O.games.length} games you own but haven't installed`);
+}
+// local drives, bottom left of Game Management: a ring showing how full each one is,
+// with the kind of storage drawn in the middle
+const DRIVE_ICONS = {
+  hdd: '<rect x="4" y="2.5" width="16" height="19" rx="2"/><circle cx="12" cy="10.5" r="5"/><circle cx="12" cy="10.5" r="1" fill="currentColor"/><path d="M12 10.5l4.5 7.5"/>',
+  ssd: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="6.5" y="7.5" width="5" height="5" rx=".6"/><rect x="13" y="7.5" width="4.5" height="5" rx=".6"/><path d="M6.5 16.5h11"/>',
+  nvme: '<path d="M1.5 7h18a1 1 0 0 1 1 1v2.5h2v3h-2V16a1 1 0 0 1-1 1h-18z"/><rect x="5.5" y="9.5" width="4" height="5" rx=".5"/><rect x="11.5" y="9.5" width="4.5" height="5" rx=".5"/><path d="M3.5 7v10"/>',
+  usb: '<path d="M9 2.5h6v5H9z"/><rect x="7" y="7.5" width="10" height="14" rx="2"/><path d="M10.5 4.5h0M13.5 4.5h0"/>',
+  sd: '<path d="M6 2.5h8.5L19 7v13a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V3.5a1 1 0 0 1 1-1z"/><path d="M8.5 2.5v4M11 2.5v4M13.5 2.5v4"/>',
+  disk: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h.01M17 14h-6"/>',
+};
+const DRIVE_KINDS = { hdd: 'Hard drive', ssd: 'SSD', nvme: 'NVMe SSD', usb: 'USB drive', sd: 'SD card', disk: 'Drive' };
+async function renderDrives() {
+  const el = $('#drives');
+  const list = await api.get_drives().catch(() => []);
+  const R = 15, C = 2 * Math.PI * R;
+  el.innerHTML = (list || []).map(d => {
+    const used = d.total ? 1 - d.free / d.total : 0, kind = DRIVE_ICONS[d.kind] ? d.kind : 'disk';
+    return `<div class="drive${used > .9 ? ' full' : ''}" title="${esc(DRIVE_KINDS[kind])}">
+      <div class="ring"><svg viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="${R}"/>
+        <circle class="fill" cx="18" cy="18" r="${R}" stroke-dasharray="${(used * C).toFixed(2)} ${C.toFixed(2)}"/></svg>
+        <svg class="kind" viewBox="0 0 24 24">${DRIVE_ICONS[kind]}</svg></div>
+      <div class="drive-text"><div class="drive-name">${esc(d.label || 'Local Disk')} <span>${d.letter}:</span></div>
+        <div class="drive-free">${fmtBytes(d.free)} free of ${fmtBytes(d.total)}</div></div></div>`;
+  }).join('');
 }
 function renderManage(keepFocus) {
   const O = S.own;
@@ -771,6 +814,14 @@ function gameOptions(g) {
   if (g.can_elevate) {
     items.push({ label: 'Always allow admin rights', sub: g.elevated ? 'On' : 'Off', action: () => toggleElevated(g) });
   }
+  if (g.source !== 'steam' && STEAM.account && STEAM.account.linked) {
+    items.push({ label: 'Show in Steam when playing', sub: g.steam_share ? 'On' : 'Off', action: () => {
+      const ids = S.games.filter(x => x.steam_share && x.id !== g.id).map(x => x.id);
+      if (!g.steam_share) ids.push(g.id);
+      applyShare(ids, () => gameOptions(g));
+    } });
+  }
+  items.push({ label: 'Fix artwork & details', sub: '›', action: () => fixGame(g) });
   items.push({ label: 'Uninstall', sub: '›', action: () => confirmUninstall(g) });
   if (g.source === 'custom') {
     items.push({ label: 'Remove from launcher', sub: 'Added by you', action: async () => {
@@ -786,6 +837,32 @@ function gameOptions(g) {
     } });
   }
   openModal(g.name, '', items);
+}
+
+// Wrong or missing box art, description or details: pick the right game from Steam's matches
+// (or search another name), and everything is downloaded again from it.
+async function fixGame(g, query) {
+  const back = () => gameOptions(g);
+  openModal(`Fix ${g.name}`, 'Searching Steam…', [{ label: 'Back', action: back }], { back });
+  const res = await api.fix_search(g.id, query || g.name);
+  if (!S.modal || $('#modal-title').textContent !== `Fix ${g.name}`) return;  // closed while searching
+  const search = { input: true, label: 'Search', value: query || g.name, placeholder: 'Game name' };
+  const items = [search,
+    { label: 'Search again', sub: '›', action: () => fixGame(g, (search.value || '').trim() || g.name) },
+    ...res.results.map(r => ({ label: r.name, detail: `Steam · app ${r.appid}`, sub: r.appid === res.current ? 'Current' : '',
+      action: () => runFix(g, r.appid) })),
+    { label: 'Download again as it is', detail: res.current ? 'Keeps the current match' : 'Looks the game up by its name', action: () => runFix(g, null) },
+  ];
+  const text = res.results.length
+    ? 'Pick the game that matches. Its box art, description and details are downloaded again, and the launcher remembers your pick.'
+    : 'No matches on Steam. Change the name and search again.';
+  openModal(`Fix ${g.name}`, text, items, { back, wide: true });
+  S.modal.index = res.results.length ? 2 : 0;
+  renderModal();
+}
+async function runFix(g, appid) {
+  if (!await api.fix_game(g.id, appid)) { Sfx.play('error'); toast(`Couldn't update ${g.name}`); return; }
+  toast(`Downloading artwork and details for ${g.name}…`);
 }
 
 // Uninstalling goes through the game's store or its own uninstaller, which asks the user to confirm.
@@ -945,7 +1022,7 @@ function mainMenu(from) {
   const theme = (Themes.LIST.find(t => t.id === Themes.current) || {}).name;
   openModal('Menu', '', [
     { label: 'Game management', detail: 'Add games, refresh, hidden games', sub: '›', action: () => gamesMenu(back('games')) },
-    { label: 'Stores', detail: 'Steam, Epic, Battle.net and the rest: turn on or off, open them', sub: '›', action: () => storesMenu(back('stores')) },
+    { label: 'Stores', detail: 'Steam account and friends, Epic, Battle.net and the rest', sub: '›', action: () => storesMenu(back('stores')) },
     { label: 'Theme', detail: 'Look, music and boot screen', sub: theme + '  ›', action: () => themeMenu(back('theme')) },
     { label: 'Display', detail: 'Which screen the launcher uses', sub: '›', action: () => displayMenu(back('display')) },
     { label: 'Audio', detail: 'Music and sound effects', sub: '›', action: () => audioMenu(back('audio')) },
@@ -959,19 +1036,25 @@ async function storesMenu(back, focusId) {
   const list = await api.get_stores();
   const self = id => () => storesMenu(back, id);
   const items = list.map(st => ({
+    id: st.id,
     label: st.name,
     detail: !st.installed ? 'Not installed on this PC'
       : `${st.games} game${st.games === 1 ? '' : 's'} · ${st.scanned ? 'found automatically' : 'added from this PC'}`,
     sub: st.installed ? (st.on ? 'On' : 'Off') + '  ›' : '',
     action: () => storeMenu(st, self(st.id)),
   }));
+  // the Steam account (friends, sharing what you play) sits right under Steam
+  const at = list.findIndex(st => st.id === 'steam');
+  items.splice(at + 1, 0, { id: 'steam-account', label: 'Steam account & friends',
+    detail: STEAM.account && STEAM.account.linked ? `${STEAM.account.name} · ${friendsSummary()}` : 'Link your Steam account',
+    sub: '›', action: () => steamMenu(self('steam-account')) });
   const folders = await api.get_installer_folders();
   const n = folders.reduce((t, f) => t + f.count, 0);
   items.push({ id: 'installers', label: 'Game installers',
     detail: folders.length ? `${folders.length} folder${folders.length === 1 ? '' : 's'} · ${n} installer${n === 1 ? '' : 's'}` : 'Folders of installers for games that aren\'t from a store',
     sub: '›', action: () => installerFolders(self('installers')) });
   openModal('Stores', 'Stores found on this PC. Steam, Epic, GOG and the Xbox app list their games on their own; the others need a search of this PC.', items, { wide: true, back });
-  S.modal.index = Math.max(0, focusId === 'installers' ? items.length - 1 : list.findIndex(st => st.id === focusId));
+  S.modal.index = Math.max(0, items.findIndex(it => it.id === focusId));
   renderModal();
 }
 // Folders of game installers: their games are listed on the Game Management page under Installers.
@@ -1112,6 +1195,13 @@ function openModal(title, text, items, opts = {}) {
   $('#modal-title').textContent = title;
   $('#modal-text').textContent = text;
   $('#modal').classList.toggle('wide', !!opts.wide);
+  $('#modal').classList.toggle('popdown', !!opts.popdown);
+  if (opts.popdown) {  // hang the panel under the element it belongs to (the Steam profile, top right)
+    const r = opts.popdown.getBoundingClientRect(), m = $('#modal').style;
+    m.setProperty('--pd-top', `${r.bottom + 12}px`);
+    m.setProperty('--pd-right', `${Math.max(16, innerWidth - r.right - 8)}px`);
+    m.setProperty('--pd-caret', `${Math.max(16, Math.min(r.width / 2, 120))}px`);
+  }
   renderModal();
   $('#modal').hidden = false;
   Sfx.play('open');
@@ -1145,7 +1235,10 @@ function renderModal() {
     const label = it.detail
       ? `<span class="two">${esc(it.label)}<small>${esc(it.detail)}</small></span>`
       : `<span>${esc(it.label)}</span>`;
-    b.innerHTML = box_ + label + (it.sub ? `<span class="sub">${esc(it.sub)}</span>` : '');
+    const main = 'icon' in it
+      ? `<span class="mi-main"><span class="mi-av ${esc(it.iconState || '')}">${it.icon ? `<img src="${esc(it.icon)}" alt="">` : ''}</span>${label}</span>`
+      : label;
+    b.innerHTML = box_ + main + (it.sub ? `<span class="sub">${esc(it.sub)}</span>` : '');
     bindPointer(b, () => { S.modal.index = i; renderModal(); }, () => modalSelect());
     box.appendChild(b);
   });
@@ -1259,6 +1352,132 @@ Input.on(action => {
   else if (action === 'y' && currentGame()) toggleFavorite(currentGame());
 });
 
+// ================================================================= Steam account & friends
+// The account Steam signs in with on this PC shows in the top right. With a Steam Web API key,
+// friends show live: playing, online, away or offline (see launcher/steamlink.py).
+const STEAM = { account: null, me: null, friends: [], live: false, error: null };
+async function refreshSteam(fresh) {
+  STEAM.account = await api.steam_account().catch(() => null);
+  if (!STEAM.account || !STEAM.account.linked) { $('#me').hidden = true; return; }
+  const f = await api.steam_friends(!!fresh).catch(() => null) || {};
+  STEAM.friends = f.friends || []; STEAM.live = !!f.live; STEAM.me = f.me || null; STEAM.error = f.ok === false ? f.error : null;
+  paintMe();
+}
+const isOn = f => f.state === 'game' || f.state === 'online' || f.state === 'away';
+function friendsSummary() {
+  if (!STEAM.account || !STEAM.account.linked) return 'Needs Steam on this PC';
+  if (!STEAM.live) return `${STEAM.friends.length} from your Steam account`;
+  const n = STEAM.friends.filter(isOn).length, playing = STEAM.friends.filter(f => f.state === 'game').length;
+  return n ? `${n} online${playing ? ` · ${playing} playing` : ''}` : 'No friends online';
+}
+function paintMe() {
+  const a = STEAM.account, me = STEAM.me, el = $('#me');
+  el.hidden = false;
+  const img = el.querySelector('img'), src = (me && me.avatar) || a.avatar || '';
+  if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+  el.querySelector('.me-name').textContent = (me && me.name) || a.name;
+  const status = me && me.game ? `Playing ${me.game}` : STEAM.live ? friendsSummary() : STEAM.error ? 'Steam: friends unavailable' : 'Steam';
+  el.querySelector('.me-status').textContent = status;
+  el.dataset.state = me ? me.state : 'online';
+}
+setInterval(() => { if (!document.hidden) refreshSteam(); }, 60000);
+$('#me').addEventListener('click', () => {
+  if (S.modal && S.modal.friends && $('#modal').classList.contains('popdown')) { Sfx.play('back'); closeModal(); return; }
+  friendsMenu(null, true);
+});
+
+// From the menu (back given) the list opens as a dialog; from the profile in the top right, as a
+// drop-down under it, showing what's known straight away and refreshing in the background.
+async function friendsMenu(back, pop) {
+  const anchor = pop ? $('#me') : null;
+  const show = () => {
+    const self = () => friendsMenu(back, pop);
+    if (!STEAM.account || !STEAM.account.linked) {
+      openModal('Friends', 'Sign in to Steam on this PC to see your friends here.', [{ label: 'Back', action: back || (() => {}) }], { back, popdown: anchor });
+      return;
+    }
+    const items = STEAM.friends.map(f => ({ label: f.name, detail: f.status || '',
+      icon: f.avatar || '', iconState: f.state || '', sub: '›', action: () => friendMenu(f, self) }));
+    if (!items.length) items.push({ label: 'No friends to show', action: self });
+    if (!STEAM.live && !STEAM.error) items.push({ label: 'Add a Steam Web API key', detail: 'To see who is online and what they are playing', sub: '›', action: () => steamMenu(self) });
+    items.push({ label: 'Open Steam friends', detail: 'The friends list in Steam itself', action: () => api.steam_open('friends') });
+    if (pop) items.push({ label: 'Steam account & friends', detail: 'Key, and showing your games in Steam', sub: '›', action: () => steamMenu(self) });
+    const text = STEAM.error || (STEAM.live ? friendsSummary() + (pop ? '' : '.') : 'People from your Steam account, as Steam remembers them on this PC. Add a Steam Web API key to see who is online and what they are playing.');
+    const keep = S.modal && S.modal.friends ? S.modal.index : 0;
+    openModal(pop ? (STEAM.me && STEAM.me.name) || STEAM.account.name : 'Friends', text, items, { back, wide: !pop, popdown: anchor });
+    S.modal.friends = true;
+    S.modal.index = Math.min(keep, items.length - 1);
+    renderModal();
+  };
+  if (pop && STEAM.account) show();
+  else openModal('Friends', 'Loading…', [{ label: 'Back', action: back || (() => {}) }], { back, wide: !pop, popdown: anchor });
+  const before = S.modal;
+  await refreshSteam(true);
+  if (S.modal && (S.modal === before || S.modal.friends) && !$('#modal').hidden) show();  // still open: show the fresh list
+}
+function friendMenu(f, back) {
+  openModal(f.name, f.status || '', [
+    { label: 'Send a message', detail: 'Opens the chat in Steam', action: () => api.steam_open('chat', f.steamid) },
+    { label: 'View profile', detail: 'Opens their profile in Steam', action: () => api.steam_open('profile', f.steamid) },
+    { label: 'Back', action: back },
+  ], { back });
+}
+async function steamMenu(back) {
+  const a = await api.steam_account();
+  const self = () => steamMenu(back);
+  if (!a.linked) {
+    openModal('Steam account', a.installed ? 'Sign in to Steam on this PC, then come back here.' : "Steam isn't installed on this PC.", [{ label: 'Back', action: back }], { back });
+    return;
+  }
+  const key = { input: true, label: 'Steam Web API key', value: '', placeholder: a.has_key ? 'Saved. Paste a new key to replace it' : 'Paste your key here' };
+  const items = [
+    key,
+    { label: 'Save key', action: async () => {
+      if (!key.value.trim()) { toast('Paste a key first'); self(); return; }
+      toast('Checking the key with Steam…');
+      const r = await api.set_steam_key(key.value);
+      if (!r.ok) { Sfx.play('error'); openModal('Key not saved', r.error, [{ label: 'Back', action: self }], { back: self }); return; }
+      toast('Steam friends linked');
+      await refreshSteam(true);
+      self();
+    } },
+    { label: 'Get a key', detail: 'Opens steamcommunity.com/dev/apikey in your browser', action: () => api.steam_open('apikey') },
+  ];
+  if (a.has_key) items.push({ label: 'Remove key', detail: 'Friends show without their status', action: async () => { await api.set_steam_key(''); toast('Key removed'); await refreshSteam(true); self(); } });
+  items.push({ label: 'Show non-Steam games in Steam', detail: 'So friends see what you play outside Steam too', sub: '›', action: () => shareMenu(self) });
+  items.push({ label: 'Friends', detail: friendsSummary(), sub: '›', action: () => friendsMenu(self) });
+  const text = `Linked to ${a.name}, the account Steam signs in with on this PC. ` + (a.has_key
+    ? 'Friends show live status.'
+    : "To see who's online and what they play, create a Steam Web API key for your account (any domain name works) and paste it here. It stays on this PC. Your Steam friends list must be public.");
+  openModal('Steam account', text, items, { back, wide: true });
+  S.modal.index = a.has_key ? items.length - 2 : 0;
+  renderModal();
+}
+async function shareMenu(back) {
+  const r = await api.steam_share_list();
+  const items = r.games.map(g => ({ id: g.id, label: g.name, check: true, checked: g.shared,
+    detail: g.own ? 'Uses your own Steam shortcut' : 'The launcher adds a Steam shortcut' }));
+  items.unshift({ label: 'Save', primary: true, action: () => applyShare(items.filter(i => i.check && i.checked).map(i => i.id), back) });
+  openModal('Show in Steam when playing',
+    'Ticked games start through Steam, so your friends see "In non-Steam game" with its name. Steam games always show.',
+    items, { back, wide: true });
+}
+async function applyShare(ids, back, confirmed) {
+  if (confirmed) toast('Restarting Steam…');
+  const r = await api.set_steam_share(ids, !!confirmed);
+  if (r.needs_restart) {
+    openModal('Restart Steam?', `Steam has to close for a moment while ${r.count === 1 ? 'a shortcut is' : `${r.count} shortcuts are`} added, then it starts again on its own. Close any game running from Steam first.`, [
+      { label: 'Restart Steam', primary: true, action: () => applyShare(ids, back, true) },
+      { label: 'Not now', action: back || (() => {}) },
+    ], { back });
+    return;
+  }
+  if (!r.ok) { Sfx.play('error'); toast(r.error || 'Couldn\'t change that'); return; }
+  S.games.forEach(g => { g.steam_share = r.shared.includes(g.id); });
+  toast(r.shared.length ? `${r.shared.length} game${r.shared.length === 1 ? '' : 's'} show in Steam when you play` : 'No non-Steam games show in Steam');
+  if (back) back();
+}
+
 // ================================================================= clock & cursor
 function tick() {
   $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -1325,6 +1544,7 @@ function themeMenu(back) {
   $('#view-home').classList.add('active');
   api = await whenApi();
   const libReady = loadLibrary(false);
+  refreshSteam();
   const settings = await libReady.then(() => S.settings, () => S.settings);
   if (settings.boot !== false) await playBoot();
   renderHints();

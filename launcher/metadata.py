@@ -106,6 +106,9 @@ def fetch_all(games, on_update, force=False, pace=0.3, stop=None):
         if not force and time.time() - entry.get('checked', 0) < RETRY_AFTER:
             continue
         hint = game.get('art_hint', {})
+        pinned = artwork.pinned_appid(gid)
+        if pinned:  # picked by the user with "Fix artwork & details"
+            hint = {'steam_appid': pinned}
         appid = hint.get('steam_appid') or artwork.known_appid(gid)
         data = None
         if hint.get('gog_id'):

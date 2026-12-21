@@ -86,6 +86,8 @@ On a PC's first launch, a welcome screen says how many games were found and from
 
 The **Game Management** page, next to Library, lists the games you own in Steam, Epic and GOG but haven't installed, with box art and the store each one came from. Each row also has a one-line description and a line of facts: genre, release year, Metacritic score, single-player or multiplayer, co-op and controller support. These come from the same Steam and GOG lookups as the Home screen details. The first time, they fill in row by row in the background, about one game a second, because Steam limits how fast its store can be asked; after that they're cached. A game you own in more than one store appears once, with a badge per store. Press A to open the store's install page; if you own the game in several stores, you pick one first. The store filter at the top narrows the list; step through it with the triggers (LT/RT, L2/R2, or Z/C). Every other store app you have (Xbox, Battle.net, EA, Ubisoft, Rockstar) gets a filter too: those apps keep the list of games you own online and don't share it, so their filter shows a single row that opens the store's own library instead. Y refreshes the list. When you come back to the launcher after installing, the library refreshes on its own.
 
+The bottom-left corner shows this PC's drives, so you can see where there's room before you install. Each drive has a ring showing how full it is, turning red past 90%, with an icon in the middle for the kind of storage: NVMe SSD, SSD, hard drive, USB drive or SD card. Next to it are the drive's name and its free space.
+
 Where the lists come from, all read from files the stores keep on this PC:
 
 - **Epic:** the Epic launcher's catalog cache. Both the classic launcher (in `ProgramData`) and the 2026 launcher (in `%LOCALAPPDATA%\com.epicgames.eglv2`) are read, for installed games too.
@@ -99,6 +101,22 @@ The Xbox app, Battle.net, EA app, Ubisoft Connect and the Rockstar launcher keep
 For games that don't come from a store, such as GOG offline installers, disc images or other downloads, you can point the launcher at the folders where you keep the installers: **Menu › Stores › Game installers › Add a folder**. Each subfolder counts as one game, named after the folder, and the best setup file inside it is its installer. An installer file sitting directly in the folder also counts as one game, named after the file (`setup_the_witcher_3_wild_hunt_4.04_(64bit).exe` becomes "The Witcher 3 Wild Hunt"). `.exe`, `.msi` and `.iso` files count; redistributables like `vcredist` or DirectX are skipped.
 
 Games that aren't installed yet are listed on the Game Management page under **Installers**, with details and box art looked up by name. A game you also own in a store gets both badges. Press A to run the installer. When you come back to the launcher, it searches this PC for the newly installed game and offers to add it to your library. The launcher only runs installers it found in your folders.
+
+## Steam account and friends
+
+The launcher links itself to the Steam account signed in on this PC, read from Steam's own files, with no sign-in of its own. Your avatar and name show in the top right; click them to drop down your friends list.
+
+**Menu > Stores > Steam account & friends** lists your Steam friends. To see who's online and what they're playing, open it, choose **Get a key** to create a free Steam Web API key for your account (any domain name works), and paste it in. The key is checked with Steam and kept only on this PC, in `data/state.json`. Your Steam profile's friends list must be public for Steam to share it. With a key, friends are sorted by playing, online, away and offline, the top right shows how many are online (or what you're playing), and everything refreshes every minute. Pick a friend to message them or open their profile in Steam. Without a key, the friends list shows the names and avatars Steam remembers locally.
+
+**Showing your games to friends.** Steam tells friends what you play only for games it started. Steam games always show. For any other game, turn on **Show in Steam when playing** in the game's options, or tick several at once in **Stores > Steam account & friends > Show non-Steam games in Steam**. Then the launcher starts that game through Steam, and your friends see "In non-Steam game" with its name.
+- A game you already have a Steam shortcut for uses that shortcut, and nothing else changes.
+- Any other game gets a Steam shortcut that runs `steamrun.py`. It starts the game the way the launcher does and stays open until the game closes, so Steam shows it for exactly as long as you play. The shortcut gets the game's box art in Steam too.
+- Steam only reads its shortcuts when it starts, so adding one closes Steam for a moment and starts it again (the launcher asks first). Steam's shortcuts file is backed up to `data/steam/backups/` before every change.
+- Shortcuts the launcher added are tagged, and only those are ever changed or removed. Your own shortcuts are left alone.
+
+## Fixing a game's artwork and details
+
+If a game shows no box art or description, or the wrong ones, open its options (X on the game, Square on PlayStation, or the Options button) and choose **Fix artwork & details**. The launcher searches Steam for the game's name and lists the matches, with the one it's using now marked *Current*. Pick the right one and its box art, background, logo, description and details are downloaded again. The launcher remembers your pick, so later refreshes keep it. If nothing matches, edit the name in the search box and choose **Search again**. Short forms in names are expanded when searching (FF7 becomes Final Fantasy VII). **Download again as it is** keeps the current match and fetches everything fresh.
 
 ## Uninstalling games
 
@@ -141,6 +159,9 @@ launcher/scanners.py  Steam / Epic / GOG / Xbox app / custom game discovery
 launcher/discover.py  finding games in folders and on every drive
 launcher/owned.py     owned-but-not-installed games for the Game Management page
 launcher/installers.py game installers in your own folders
+launcher/drives.py    local drives: size, free space, SSD or hard drive
+launcher/steamlink.py the Steam account: friends, Web API, Steam shortcuts
+steamrun.py           started by Steam to run a shared non-Steam game
 launcher/uninstall.py  uninstalling games through their store or their own uninstaller
 launcher/stores.py    which store apps are installed, opening them
 launcher/artwork.py   art lookup, download and cache
