@@ -3,14 +3,16 @@ import json
 import logging
 import logging.handlers
 import os
+import shlex
 import shutil
+import subprocess
 import sys
 import threading
 import time
 
 import webview
 
-from launcher import artwork, discover, drives, elevate, installers, metadata, monitors, owned, scanners, steamlink, stores, uninstall, winsys
+from launcher import artwork, discover, drives, elevate, installers, metadata, monitors, mover, owned, scanners, steamlink, stores, uninstall, winsys
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -57,6 +59,7 @@ class Api:
         self._all_games = []
         if not os.path.exists(CONFIG):
             _write_json(CONFIG, DEFAULT_CONFIG)
+        artwork.SGDB_KEY = self._state.get('sgdb', {}).get('api_key')
         # which disks are SSDs or hard drives takes PowerShell a couple of seconds: learn it now
         threading.Thread(target=drives.warm, daemon=True).start()
 
@@ -126,13 +129,18 @@ class Api:
         launched_at = time.time()
         logging.getLogger('launcher.session').info('launching %s (%s)', g['name'], g['launch'].get('target'))
         try:
+            elevated = self._gstate(gid).get('elevated') and elevate.exists(gid)
+            if elevated:
+                self._refresh_elevated(g)  # both ways below start it through its admin task
             run_id = self._share_run_id(gid)
             if run_id:  # through Steam, so Steam shows friends what's being played
                 os.startfile(f'steam://rungameid/{run_id}')
-            elif self._gstate(gid).get('elevated') and elevate.exists(gid):
+            elif elevated:
                 elevate.run(gid)  # starts as admin with no prompt (see launcher/elevate.py)
+            elif self._args_how(g) == 'steam' and self._gstate(gid).get('launch_args'):
+                self._steam_applaunch(g, self._gstate(gid)['launch_args'])
             else:
-                winsys.launch(g['launch'])
+                winsys.launch(self._launch_spec(g))
         except Exception as e:
             return {'ok': False, 'error': str(e)}
         self._gstate(gid)['last_played'] = time.time()
@@ -141,23 +149,91 @@ class Api:
         def started():
             self._emit('game-started', {'id': gid})
 
-        def step_aside():
-            # Full screen, the launcher would stay on top of the game: get out of its way.
-            if self._window:
+        def step_aside(game_hwnd):
+            # Tuck the launcher, still showing the launch screen, right behind the game's window rather
+            # than minimising it: when the game closes, Windows shows the launch screen straight away
+            # instead of the desktop, while the session makes sure the game is really gone.
+            if not winsys.place_behind(TITLE, game_hwnd) and self._window:
                 self._window.minimize()
+
+        def status(state):
+            self._emit('game-status', {'id': gid, 'status': state})
 
         def exited(seconds):
             st = self._gstate(gid)
             st['playtime'] = st.get('playtime', 0) + max(seconds, 0)
             st['last_played'] = time.time()
             self._save()
-            if self._window:
+            if self._window and winsys.is_minimized(TITLE):
                 self._window.restore()
             winsys.bring_to_front(TITLE)
             self._emit('game-exited', {'id': gid, 'game': self._public(g)})
 
-        winsys.GameSession(g.get('install_dir'), started, exited, step_aside, launched_at)
+        winsys.GameSession(g.get('install_dir'), started, exited, step_aside, launched_at, on_status=status)
         return {'ok': True}
+
+    # ------------------------------------------------------------ launch options (extra command-line parameters)
+    @staticmethod
+    def _args_how(g):
+        """How a game can be given launch options: 'direct' when the launcher starts its .exe itself,
+        'steam' through Steam's -applaunch, None when its store starts it from a link that can't carry them."""
+        spec = g.get('launch') or {}
+        if spec.get('type') == 'cmd':
+            return 'direct'
+        if g.get('source') == 'steam' and steamlink._steam_exe():
+            return 'steam'
+        return None
+
+    def _launch_spec(self, g):
+        """The game's launch spec with its launch options added to the command line, if it has any."""
+        spec, args = g['launch'], (self._gstate(g['id']).get('launch_args') or '').strip()
+        if args and spec.get('type') == 'cmd':
+            return {**spec, 'target': spec['target'].rstrip() + ' ' + args}
+        return spec
+
+    def _steam_applaunch(self, g, args):
+        appid = g['id'].split(':', 1)[1]
+        subprocess.Popen([steamlink._steam_exe(), '-applaunch', appid, *shlex.split(args, posix=False)],
+                         creationflags=subprocess.DETACHED_PROCESS)
+
+    def _refresh_elevated(self, g):
+        """An admin task holds the command it was made with: if the launch options changed since,
+        make it again (Windows asks once), so the game doesn't start without them."""
+        st = self._gstate(g['id'])
+        args = st.get('launch_args') or ''
+        if st.get('elevated_args', '') == args:
+            return True
+        try:
+            elevate.create(g['id'], self._launch_spec(g))
+        except Exception:
+            return False
+        if args:
+            st['elevated_args'] = args
+        else:
+            st.pop('elevated_args', None)
+        self._save()
+        return True
+
+    def set_launch_args(self, gid, text):
+        """Save a game's launch options (empty clears them). A game set to always run as admin gets its
+        task made again with them, which Windows asks to approve once."""
+        g = self._games.get(gid)
+        if not g or not self._args_how(g):
+            return {'ok': False, 'error': "This game's store starts it, and doesn't take launch options from here"}
+        text = ' '.join((text or '').split())
+        st = self._gstate(gid)
+        if text == (st.get('launch_args') or ''):
+            return {'ok': True, 'args': text}
+        if text:
+            st['launch_args'] = text
+        else:
+            st.pop('launch_args', None)
+        self._save()
+        note = None
+        if st.get('elevated') and elevate.supported(g['launch']) and not self._refresh_elevated(g):
+            note = "Windows didn't update the admin task. It will ask again the next time you start the game."
+        self._write_share_specs()
+        return {'ok': True, 'args': text, 'note': note}
 
     def set_elevated(self, gid, value):
         """Turn "Always allow admin rights" on or off. Windows asks once either way."""
@@ -166,7 +242,9 @@ class Api:
             return {'ok': False, 'error': 'Only games started from their own .exe can do this'}
         try:
             if value:
-                elevate.create(gid, g['launch'])
+                elevate.create(gid, self._launch_spec(g))
+                if st_args := self._gstate(gid).get('launch_args'):
+                    self._gstate(gid)['elevated_args'] = st_args
             else:
                 elevate.remove(gid)
         except Exception as e:
@@ -176,6 +254,7 @@ class Api:
             st['elevated'] = True
         else:
             st.pop('elevated', None)
+            st.pop('elevated_args', None)
         self._save()
         return {'ok': True}
 
@@ -233,6 +312,43 @@ class Api:
             self._emit('fix-done', {'id': gid, 'art': artwork.urls_for(g), 'meta': metadata.get(gid) or {}})
 
         threading.Thread(target=run, daemon=True).start()
+        return True
+
+    # ------------------------------------------------------------ SteamGridDB (art for what other sources lack)
+    def sgdb_status(self):
+        return {'has_key': bool(self._state.get('sgdb', {}).get('api_key'))}
+
+    def set_sgdb_key(self, key):
+        """Check and keep a SteamGridDB API key, then look up the art games are still missing."""
+        key = (key or '').strip()
+        if not key:
+            self._state.pop('sgdb', None)
+            artwork.SGDB_KEY = None
+            self._save()
+            return {'ok': True}
+        try:
+            artwork.sgdb_check(key)
+        except artwork.SgdbError as e:
+            return {'ok': False, 'error': str(e)}
+        self._state['sgdb'] = {'api_key': key}
+        artwork.SGDB_KEY = key
+        self._save()
+        missing = [g for g in self._games.values() if {'portrait', 'hero', 'logo'} - set(artwork.urls_for(g))]
+
+        def run():
+            artwork.fetch_all(missing, lambda gid, urls: self._emit('art', {'id': gid, 'art': urls}), force=True)
+            self._emit('art-done', {})
+
+        threading.Thread(target=run, daemon=True).start()
+        return {'ok': True, 'looking': len(missing)}
+
+    def open_sgdb(self):
+        try:
+            os.startfile('https://www.steamgriddb.com/profile/preferences/api')
+        except OSError:
+            return False
+        if self._window:
+            threading.Timer(1.5, self._window.minimize).start()
         return True
 
     # ------------------------------------------------------------ Steam account, friends, sharing
@@ -335,7 +451,7 @@ class Api:
             g = self._games.get(gid)
             if not g:
                 continue
-            spec = {'name': g['name'], 'launch': g['launch'], 'install_dir': g.get('install_dir'),
+            spec = {'name': g['name'], 'launch': self._launch_spec(g), 'install_dir': g.get('install_dir'),
                     'elevated': bool(self._gstate(gid).get('elevated'))}
             path = os.path.join(folder, artwork._safe(gid) + '.json')
             if _read_json(path, None) != spec:
@@ -574,6 +690,139 @@ class Api:
         return True
 
     # ------------------------------------------------------------ uninstalling
+    # ------------------------------------------------------------ game details page: where it is, moving it
+    def game_details(self, gid):
+        """Where a game is installed and what the launcher knows about it, for its details page.
+        The size on disk can take a while for big folders: it arrives later as a 'game-size' event."""
+        g = self._find(gid)
+        if not g:
+            return None
+        folder = g.get('install_dir')
+        exists = bool(folder and os.path.isdir(folder))
+        spec = g.get('launch') or {}
+        store = stores.store_of(g)
+        ref = gid.split(':', 1)[1] if ':' in gid else gid
+        store_ref = {'steam': f'App {ref}', 'epic': f'App {ref}', 'gog': f'Product {ref}', 'xbox': ref}.get(g['source'])
+        sizes = self.__dict__.setdefault('_sizes', {})
+        if exists and gid not in sizes:
+            sizes[gid] = None
+
+            def measure():
+                sizes[gid] = mover.folder_size(folder)
+                self._emit('game-size', {'id': gid, 'size': sizes[gid]})
+
+            threading.Thread(target=measure, daemon=True).start()
+        try:
+            installed = os.path.getctime(folder) if exists else None
+        except OSError:
+            installed = None
+        return {
+            'id': gid, 'folder': folder, 'exists': exists, 'size': sizes.get(gid),
+            'drive': mover.drive_of(folder) if exists else None,
+            'installed': installed,
+            'store': store, 'store_name': stores.BY_ID[store]['name'] if store in stores.BY_ID else 'Added by you',
+            'store_ref': store_ref,
+            'launch': spec.get('target', ''), 'launch_type': spec.get('type'),
+            'args': self._gstate(gid).get('launch_args') or '', 'args_how': self._args_how(g),
+            'move': mover.plan(g),
+            'uninstall': uninstall.plan(g),
+        }
+
+    def open_game_folder(self, gid):
+        g = self._find(gid)
+        folder = g and g.get('install_dir')
+        if not folder or not os.path.isdir(folder):
+            return False
+        os.startfile(folder)
+        if self._window:
+            threading.Timer(1.2, self._window.minimize).start()
+        return True
+
+    def move_open_store(self, gid):
+        """Open the store (or Windows Settings) where this game's own Move lives."""
+        g = self._find(gid)
+        target = g and mover.store_target(g)
+        if not target:
+            return False
+        try:
+            os.startfile(target)
+        except OSError:
+            return False
+        if self._window:
+            threading.Timer(1.5, self._window.minimize).start()
+        return True
+
+    def move_pick(self, gid):
+        """Pick where to move a game added by hand. None if the dialog was cancelled."""
+        g = self._find(gid)
+        if not g or mover.plan(g)['how'] != 'self':
+            return {'ok': False, 'error': "The launcher can't move this game itself."}
+        picked = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        if not picked:
+            return None
+        parent = os.path.normpath(picked[0] if isinstance(picked, (list, tuple)) else picked)
+        try:
+            dest, size, same = mover.check(g['install_dir'], parent)
+        except (mover.MoveError, OSError) as e:
+            return {'ok': False, 'error': str(e)}
+        return {'ok': True, 'parent': parent, 'dest': dest, 'size': size, 'same_drive': same}
+
+    def move_start(self, gid, parent):
+        """Move a game added by hand into `parent`, then point the launcher at its new folder.
+        Progress arrives as 'move-progress' events, the end as 'move-done'."""
+        g = self._find(gid)
+        if not g or mover.plan(g)['how'] != 'self':
+            return {'ok': False, 'error': "The launcher can't move this game itself."}
+        src = os.path.normpath(g['install_dir'])
+        if winsys._running_in(src):
+            return {'ok': False, 'error': 'Close the game first.'}
+        try:
+            dest, size, same = mover.check(src, parent)
+        except (mover.MoveError, OSError) as e:
+            return {'ok': False, 'error': str(e)}
+        u = steamlink.current_user()
+        own_shortcut = bool(u and steamlink.existing_shortcut(u, self._exe_of(g)))
+
+        def run():
+            try:
+                removed = mover.move(src, dest, size, same, lambda done, total: self._emit('move-progress', {'id': gid, 'done': done, 'total': total}))
+            except Exception as e:
+                logging.getLogger('launcher').exception('moving %s', gid)
+                self._emit('move-done', {'id': gid, 'ok': False, 'error': str(e)})
+                return
+            self._repoint_custom(gid, src, dest)
+            self.get_library()
+            notes = []
+            if not removed:
+                notes.append(f'Some files in the old folder couldn\'t be removed: {src}')
+            if own_shortcut:
+                notes.append('Your own Steam shortcut for it still points to the old folder.')
+            if self._gstate(gid).get('elevated'):
+                try:
+                    elevate.create(gid, self._launch_spec(self._games[gid]))
+                    if self._gstate(gid).get('launch_args'):
+                        self._gstate(gid)['elevated_args'] = self._gstate(gid)['launch_args']
+                except Exception:
+                    notes.append('Turn "Always allow admin rights" off and on again for the new folder.')
+            self._sizes = {k: v for k, v in getattr(self, '_sizes', {}).items() if k != gid}
+            self._emit('move-done', {'id': gid, 'ok': True, 'path': dest, 'notes': notes})
+
+        threading.Thread(target=run, daemon=True).start()
+        return {'ok': True, 'dest': dest, 'size': size}
+
+    def _repoint_custom(self, gid, src, dest):
+        """Point a game added by hand at its new folder: exe, working folder, install folder, art files."""
+        config = _read_json(CONFIG, DEFAULT_CONFIG)
+        n = os.path.normcase(src)
+        for entry in config.get('custom_games', []):
+            if f'custom:{scanners.slug(entry.get("name", ""))}' != gid:
+                continue
+            for key in ('exe', 'install_dir', 'cwd', 'portrait', 'hero', 'logo'):
+                v = entry.get(key)
+                if v and (os.path.normcase(v) == n or os.path.normcase(v).startswith(n + os.sep)):
+                    entry[key] = dest + v[len(src):]
+        _write_json(CONFIG, config)
+
     def _find(self, gid):
         return next((g for g in self._all_games if g['id'] == gid), None) or self._games.get(gid)
 
@@ -664,6 +913,15 @@ class Api:
         return True
 
 
+def _start_screen(settings):
+    """Where the launcher opens: the Windows main display when "Always open on the main display" is on,
+    otherwise the display chosen last time."""
+    if settings.get('display_main'):
+        m = next((m for m in monitors.list_monitors() if m['primary']), None)
+        return m and next((s for s in webview.screens if s.x == m['x'] and s.y == m['y']), None)
+    return _saved_screen(settings.get('display'))
+
+
 def _saved_screen(saved):
     """The pywebview screen for the display chosen last time (matched by device, then by name)."""
     if not saved:
@@ -695,7 +953,7 @@ def main():
         fullscreen=not windowed,
         width=1600, height=900,
         background_color='#05070c',
-        screen=_saved_screen(api._state.get('settings', {}).get('display')),
+        screen=_start_screen(api._state.get('settings', {})),
     )
     api._window = window
     window.events.shown += lambda: winsys.set_window_icon(TITLE, ICON)

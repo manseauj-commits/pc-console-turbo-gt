@@ -14,7 +14,7 @@ from . import scanners
 XBOX_PACKAGE = 'Microsoft.GamingApp_8wekyb3d8bbwe'
 
 # scanned: the launcher lists the store's installed games by itself.
-# owned:   the Game Management page can list owned games that aren't installed.
+# owned:   the Install Game page can list owned games that aren't installed.
 STORES = [
     {'id': 'steam', 'name': 'Steam', 'protocols': ['steam'], 'scanned': True, 'owned': True},
     {'id': 'epic', 'name': 'Epic Games', 'protocols': ['com.epicgames.launcher'], 'scanned': True, 'owned': True},

@@ -9,10 +9,11 @@ A full-screen, controller-first launcher for PC games, built to feel like a cons
 - A short boot screen with a jingle. Any button skips it, and it can be turned off.
 - Ambient menu music. It's generated live, needs no audio files, and pauses while a game runs. You can turn it on or off and set its volume.
 - **Home**: the focused game's large box art next to its title, description, genres, developer, release year, Metacritic score, playtime and difficulty. Every game runs along the bottom row, and the genre chips above that row filter it: step through them with the triggers (LT/RT, L2/R2, or Z/C on a keyboard). Details come from the Steam store or GOG and are cached in `ui/cache/meta.json`.
-- **Library**: a full grid with filters for show (all, favorites, played, never played), genre, players, difficulty, rating, controller support and release decade, plus sorting. Press X to clear the filters.
+- **Game Management**: every installed game in a full grid, with filters for show (all, favorites, played, never played), genre, players, difficulty, rating, controller support and release decade, plus sorting. Press X to clear the filters. Choosing a game opens its page (see [A game's page](#a-games-page)).
+- **Install Game**: games you own but haven't installed, and installers in your own folders (see below).
 - **Difficulty**: no store publishes a difficulty, so you rate each game yourself (X → Difficulty: Easy, Normal, Hard or Brutal). Games that Steam lists with adjustable difficulty can be filtered too.
-- **Display switching**: Menu → Display lists your monitors and TVs by name and moves the launcher to the one you pick. It opens there next time too, or on the default display if that one is off.
-- Gets out of the way when a game opens: it minimises and hands the game focus. When the game closes, the launcher comes back to the front on its own. This works for every kind of game, including Store, Battle.net and shortcut games. If a game starts through a store launcher (such as Battle.net), the launcher waits behind it while you press Play there. It also tracks last-played time and playtime.
+- **Display switching**: Menu → Display lists your monitors and TVs by name and moves the launcher to the one you pick. It opens there next time too, or on the default display if that one is off. Turn on **Always open on the main display** in the same menu to have it start on the display set as main in Windows every time, whichever one you last moved it to.
+- Gets out of the way when a game opens: it hands the game focus and waits right behind it, still showing the game's launch screen, so closing the game lands you on that screen ("Welcome back") rather than the desktop. Once the game has really closed, the launcher comes back on its own. This works for every kind of game, including Store, Battle.net and shortcut games. If a game starts through a store launcher (such as Battle.net), the launcher waits behind it while you press Play there. It also tracks last-played time and playtime.
 - Has a power menu for exit to desktop, sleep, restart and shut down.
 - Light on resources: Python plus Windows' built-in WebView2, with no bundled browser.
 
@@ -42,11 +43,12 @@ For development, run `.venv\Scripts\python main.py --windowed --debug`. `--debug
 | Back          | B     | ○           | Esc                |
 | Game options / clear filters | X | □ | X               |
 | Favorite      | Y     | △           | F                  |
-| Switch page (Home / Library / Game Management) | LB/RB | L1/R1 | Q / E |
-| Previous / next genre (Home) or store (Game Management) | LT/RT | L2/R2 | Z / C |
-| Menu          | ☰ / View | Options  | Tab                |
+| Switch page (Home / Game Management / Install Game) | LB/RB | L1/R1 | Q / E |
+| Previous / next genre (Home) or store (Install Game) | LT/RT | L2/R2 | Z / C |
+| Menu          | ☰ (Menu) | Options  | Tab                |
+| Your Steam profile and friends | View | Create / Share | P |
 
-The mouse also works. The cursor hides itself when idle. The button prompts change to match the last controller you used.
+The mouse also works. The cursor hides itself when idle. The button prompts change to match the last controller you used. An icon left of the clock shows what you're using: keyboard and mouse, or the kind of controller. It recognises Xbox, PlayStation 5, 4 and 3, Switch Pro and Joy-Con, 8BitDo and Steam controllers, and shows a plain controller for anything else. A controller connected in XInput mode, as most third-party pads are by default (an 8BitDo in X mode included), reports itself to Windows as an Xbox controller and shows as one; switch it to D-input mode to see its own icon (in Switch mode an 8BitDo passes itself off as a Switch Pro controller).
 
 ## Custom games in config.json
 
@@ -82,11 +84,42 @@ Nothing about stores is set up per PC. Each store's app registers a link type wi
 
 On a PC's first launch, a welcome screen says how many games were found and from which stores. It also names the stores that need a search and offers to run it.
 
-## Game Management: owned games that aren't installed
+## A game's page
 
-The **Game Management** page, next to Library, lists the games you own in Steam, Epic and GOG but haven't installed, with box art and the store each one came from. Each row also has a one-line description and a line of facts: genre, release year, Metacritic score, single-player or multiplayer, co-op and controller support. These come from the same Steam and GOG lookups as the Home screen details. The first time, they fill in row by row in the background, about one game a second, because Steam limits how fast its store can be asked; after that they're cached. A game you own in more than one store appears once, with a badge per store. Press A to open the store's install page; if you own the game in several stores, you pick one first. The store filter at the top narrows the list; step through it with the triggers (LT/RT, L2/R2, or Z/C). Every other store app you have (Xbox, Battle.net, EA, Ubisoft, Rockstar) gets a filter too: those apps keep the list of games you own online and don't share it, so their filter shows a single row that opens the store's own library instead. Y refreshes the list. When you come back to the launcher after installing, the library refreshes on its own.
+Choosing a game in **Game Management** opens its page instead of starting it. The page shows the same details as Home, plus a card about the install: the drive it's on (with how full that drive is), the folder, the size on disk (measured when the page opens, so big games take a moment), the store and its ID for the game, when it was installed, and what the launcher runs to start it. Move along the buttons with left and right:
 
-The bottom-left corner shows this PC's drives, so you can see where there's room before you install. Each drive has a ring showing how full it is, turning red past 90%, with an icon in the middle for the kind of storage: NVMe SSD, SSD, hard drive, USB drive or SD card. Next to it are the drive's name and its free space.
+- **Play** starts the game.
+- **Options** opens the same options as X.
+- **Launch options** sets extra command-line parameters for the game, such as `-dx11` (see below).
+- **Open folder** opens the install folder in Explorer.
+- **Move** moves the game to another folder or drive (see below).
+- **Uninstall** removes it (see [Uninstalling games](#uninstalling-games)).
+
+B goes back to the grid, on the same game.
+
+### Launch options
+
+**Launch options** on a game's page adds parameters to the command that starts it, typed as on a command line (`-dx11 -skipintro`). The card on the page shows what's set. How they reach the game depends on how it starts:
+
+- **Games started from their own .exe** (games you added, GOG): added to the command.
+- **Steam games:** passed through Steam (`steam.exe -applaunch`). Any options set in the game's Properties in Steam apply too.
+- **Epic, the Xbox app and other launchers** start their games themselves and can't be given options from outside, so set them in that store instead.
+
+A game set to always run as admin keeps its command in its Task Scheduler task, so changing its launch options makes Windows ask once to update the task. If that's declined, it asks again the next time the game starts from here, rather than starting the game without its options.
+
+### Moving a game
+
+How a game moves depends on where it came from, because a store has to know where its games are:
+
+- **Steam, Epic, GOG and the Xbox app** have their own Move. The launcher explains where it is in that store and opens the store at the game.
+- **Battle.net, EA, Ubisoft and Rockstar** games are moved from their launcher; the launcher opens it.
+- **Games you added yourself** are moved by the launcher. Pick the folder to move it into; the game keeps its folder name. The launcher checks there's room first and refuses a folder that's inside the game or already has a folder with that name. On the same drive the move is instant. To another drive it copies with a progress bar, checks the copy, then deletes the original, and if the copy fails the original is left untouched. The launcher then points the game at its new place, art included. If the game was added to Steam or set to always run as admin, turn those off and on again so they follow it.
+
+## Install Game: owned games that aren't installed
+
+The **Install Game** page, next to Game Management, lists the games you own in Steam, Epic and GOG but haven't installed, with box art and the store each one came from. Each row also has a one-line description and a line of facts: genre, release year, Metacritic score, single-player or multiplayer, co-op and controller support. These come from the same Steam and GOG lookups as the Home screen details. The first time, they fill in row by row in the background, about one game a second, because Steam limits how fast its store can be asked; after that they're cached. A game you own in more than one store appears once, with a badge per store. Press A to open the store's install page; if you own the game in several stores, you pick one first. The store filter at the top narrows the list; step through it with the triggers (LT/RT, L2/R2, or Z/C). Every other store app you have (Xbox, Battle.net, EA, Ubisoft, Rockstar) gets a filter too: those apps keep the list of games you own online and don't share it, so their filter shows a single row that opens the store's own library instead. Y refreshes the list. When you come back to the launcher after installing, the library refreshes on its own.
+
+The bottom-left corner of this page and of Game Management shows this PC's drives, so you can see where there's room before you install or move a game. Each drive has a ring showing how full it is, turning red past 90%, with an icon in the middle for the kind of storage: NVMe SSD, SSD, hard drive, USB drive or SD card. Next to it are the drive's name and its free space.
 
 Where the lists come from, all read from files the stores keep on this PC:
 
@@ -100,11 +133,11 @@ The Xbox app, Battle.net, EA app, Ubisoft Connect and the Rockstar launcher keep
 
 For games that don't come from a store, such as GOG offline installers, disc images or other downloads, you can point the launcher at the folders where you keep the installers: **Menu › Stores › Game installers › Add a folder**. Each subfolder counts as one game, named after the folder, and the best setup file inside it is its installer. An installer file sitting directly in the folder also counts as one game, named after the file (`setup_the_witcher_3_wild_hunt_4.04_(64bit).exe` becomes "The Witcher 3 Wild Hunt"). `.exe`, `.msi` and `.iso` files count; redistributables like `vcredist` or DirectX are skipped.
 
-Games that aren't installed yet are listed on the Game Management page under **Installers**, with details and box art looked up by name. A game you also own in a store gets both badges. Press A to run the installer. When you come back to the launcher, it searches this PC for the newly installed game and offers to add it to your library. The launcher only runs installers it found in your folders.
+Games that aren't installed yet are listed on the Install Game page under **Installers**, with details and box art looked up by name. A game you also own in a store gets both badges. Press A to run the installer. When you come back to the launcher, it searches this PC for the newly installed game and offers to add it to your library. The launcher only runs installers it found in your folders.
 
 ## Steam account and friends
 
-The launcher links itself to the Steam account signed in on this PC, read from Steam's own files, with no sign-in of its own. Your avatar and name show in the top right; click them to drop down your friends list.
+The launcher links itself to the Steam account signed in on this PC, read from Steam's own files, with no sign-in of its own. Your name and round avatar sit in the top right corner; click them, or press View on a controller (Create or Share on PlayStation, − on Switch-style pads, P on a keyboard), to drop down your friends list. The same button closes it.
 
 **Menu > Stores > Steam account & friends** lists your Steam friends. To see who's online and what they're playing, open it, choose **Get a key** to create a free Steam Web API key for your account (any domain name works), and paste it in. The key is checked with Steam and kept only on this PC, in `data/state.json`. Your Steam profile's friends list must be public for Steam to share it. With a key, friends are sorted by playing, online, away and offline, the top right shows how many are online (or what you're playing), and everything refreshes every minute. Pick a friend to message them or open their profile in Steam. Without a key, the friends list shows the names and avatars Steam remembers locally.
 
@@ -118,9 +151,13 @@ The launcher links itself to the Steam account signed in on this PC, read from S
 
 If a game shows no box art or description, or the wrong ones, open its options (X on the game, Square on PlayStation, or the Options button) and choose **Fix artwork & details**. The launcher searches Steam for the game's name and lists the matches, with the one it's using now marked *Current*. Pick the right one and its box art, background, logo, description and details are downloaded again. The launcher remembers your pick, so later refreshes keep it. If nothing matches, edit the name in the search box and choose **Search again**. Short forms in names are expanded when searching (FF7 becomes Final Fantasy VII). **Download again as it is** keeps the current match and fetches everything fresh.
 
+### Artwork from SteamGridDB
+
+Some games have no logo or art in any store yet: brand-new releases, and Battle.net games that aren't on Steam. [SteamGridDB](https://www.steamgriddb.com) is a community art site that has art for nearly everything. Create a free account there, copy your API key (Preferences > API), and paste it into **Artwork from SteamGridDB**, at the bottom of any game's **Fix artwork & details**. The launcher then fills in missing logos, box art and backgrounds from there, starting right away for games that are missing some. The key stays on this PC, in `data/state.json`.
+
 ## Uninstalling games
 
-**Uninstall** in a game's options (X) removes it the way its store expects, after a confirmation that starts on Cancel:
+**Uninstall** in a game's options (X), or on its page, removes it the way its store expects, after a confirmation that starts on Cancel:
 
 - **Steam:** Steam's own uninstall prompt.
 - **Epic:** opens the Epic launcher, which has no link that starts an uninstall; uninstall from the game's ⋯ menu there.
@@ -157,7 +194,8 @@ For example, `art/diablo_portrait.jpg`. These images take priority over download
 main.py               window + API used by the UI
 launcher/scanners.py  Steam / Epic / GOG / Xbox app / custom game discovery
 launcher/discover.py  finding games in folders and on every drive
-launcher/owned.py     owned-but-not-installed games for the Game Management page
+launcher/owned.py     owned-but-not-installed games for the Install Game page
+launcher/mover.py     moving a game: by its store, or copying the folder
 launcher/installers.py game installers in your own folders
 launcher/drives.py    local drives: size, free space, SSD or hard drive
 launcher/steamlink.py the Steam account: friends, Web API, Steam shortcuts

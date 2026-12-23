@@ -18,6 +18,7 @@ import re
 import shutil
 import struct
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -298,6 +299,79 @@ def steam_portrait(game_id, appid):
     return _cached(game_id).get('portrait')
 
 
+# ---------------------------------------------------------------- SteamGridDB (optional)
+# A community art site with logos, box art and backgrounds for nearly every game. Used last, for
+# whatever the other sources couldn't provide, and only once the user has pasted in their own free
+# API key (steamgriddb.com > Preferences > API); main.py sets it here.
+SGDB = 'https://www.steamgriddb.com/api/v2'
+SGDB_KEY = None
+SGDB_PATHS = {
+    'logo': '/logos/game/{}?types=static&mimes=image/png',
+    'portrait': '/grids/game/{}?dimensions=600x900&types=static',
+    'hero': '/heroes/game/{}?types=static',
+    'header': '/grids/game/{}?dimensions=920x430,460x215&types=static',
+}
+
+
+class SgdbError(Exception):
+    pass
+
+
+def _sgdb(path, key=None):
+    req = urllib.request.Request(SGDB + path, headers={**UA, 'Authorization': f'Bearer {key or SGDB_KEY}'})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            raise SgdbError("SteamGridDB didn't accept the API key.")
+        if e.code == 404:
+            return None
+        raise SgdbError(f'SteamGridDB answered with error {e.code}.')
+    except (OSError, ValueError):
+        raise SgdbError("Couldn't reach SteamGridDB.")
+
+
+def sgdb_check(key):
+    """Raises SgdbError unless the key works."""
+    res = _sgdb('/search/autocomplete/portal', key)
+    if not (res or {}).get('success'):
+        raise SgdbError("SteamGridDB didn't accept the API key.")
+
+
+def _sgdb_game(name, appid):
+    if appid:
+        res = _sgdb(f'/games/steam/{appid}')
+        if (res or {}).get('success') and res.get('data'):
+            return res['data']['id']
+    res = _sgdb('/search/autocomplete/' + urllib.parse.quote(re.sub(r'[™®©]', '', name).strip()))
+    found = (res or {}).get('data') or []
+    target = _norm(name)
+    exact = [g for g in found if _norm(g.get('name', '')) == target]
+    return (exact or found or [{}])[0].get('id')
+
+
+def _from_sgdb(game_id, name, appid, missing):
+    if not SGDB_KEY or not (missing & set(SGDB_PATHS)):
+        return
+    try:
+        sid = _sgdb_game(name, appid)
+        if not sid:
+            return
+        for kind in [k for k in SGDB_PATHS if k in missing]:
+            res = _sgdb(SGDB_PATHS[kind].format(sid))
+            for item in ((res or {}).get('data') or [])[:4]:  # best rated first
+                url = item.get('url') or ''
+                ext = url.rsplit('.', 1)[-1].lower() if '.' in url else 'png'
+                data = _get(url, timeout=15)
+                if _accept(game_id, kind, data, 'jpg' if ext == 'jpeg' else ext):
+                    _store(game_id, kind, data=data, ext='jpg' if ext == 'jpeg' else ext)
+                    missing.discard(kind)
+                    break
+    except SgdbError:
+        pass
+
+
 # Battle.net product codes, as GOG Galaxy's gamesdb knows them.
 BATTLENET = {
     'diabloiiresurrected': 'osi', 'diabloii': 'osi', 'diabloiii': 'diablo3', 'diabloiv': 'fen', 'diablo4': 'fen',
@@ -477,6 +551,8 @@ def fetch_all(games, on_update, force=False):
                 _from_steam_assets(gid, appid, missing)
             if missing and appid:  # gamesdb mirrors Steam games too, and often has the logo Steam hides
                 _from_gog(gid, appid, missing, platform='steam')
+            if missing:
+                _from_sgdb(gid, game['name'], appid, missing)
             if missing & {'portrait', 'hero', 'header'} and not entry.get('pinned'):
                 product = entry.get('ms_store') or _ms_store_search(game['name'])
                 if product:

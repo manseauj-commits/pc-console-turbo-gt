@@ -12,6 +12,8 @@ const S = {
   home: { index: 0, items: [], zone: 'row', genre: 'all', genres: [] },
   lib: { zone: 'grid', index: 0, filterIndex: 0, f: {}, items: [], buttons: [] },
   own: { state: 'idle', games: [], items: [], store: 'all', zone: 'list', index: 0, installing: 0 },
+  det: { game: null, index: 0, info: null, moving: null, progress: null },  // a game's details page
+  sizes: {},  // size on disk by game id, as measured this session
   modal: null,          // { items, index, onBack }
   launching: null,      // { id, at }
 };
@@ -34,7 +36,7 @@ const DemoApi = {
     return { settings: { sounds: true }, games: names.map((n, i) => ({ id: 'demo:' + i, name: n, source: src[i % 4], art: {}, last_played: i < 3 ? Date.now() / 1000 - i * 90000 : 0, playtime: i * 4000, favorite: i === 2 })) };
   },
   async launch() { return { ok: true }; },
-  async set_favorite() { return true; }, async steam_account() { return { linked: true, name: 'Player', avatar: '', has_key: false }; }, async steam_friends() { return { ok: true, live: false, friends: [] }; }, async steam_open() { return true; }, async set_steam_key() { return { ok: false, error: 'Demo' }; }, async steam_share_list() { return { games: [] }; }, async set_steam_share() { return { ok: true, shared: [] }; }, async fix_search() { return { current: null, results: [] }; }, async fix_game() { return true; }, async hide_game() { return true; }, async unhide_all() { return true; },
+  async set_favorite() { return true; }, async game_details() { return null; }, async open_game_folder() { return true; }, async move_open_store() { return true; }, async move_pick() { return null; }, async move_start() { return { ok: false, error: 'Demo' }; }, async sgdb_status() { return { has_key: false }; }, async set_sgdb_key() { return { ok: false, error: 'Demo' }; }, async open_sgdb() { return true; }, async steam_account() { return { linked: true, name: 'Player', avatar: '', has_key: false }; }, async steam_friends() { return { ok: true, live: false, friends: [] }; }, async steam_open() { return true; }, async set_steam_key() { return { ok: false, error: 'Demo' }; }, async steam_share_list() { return { games: [] }; }, async set_steam_share() { return { ok: true, shared: [] }; }, async fix_search() { return { current: null, results: [] }; }, async fix_game() { return true; }, async hide_game() { return true; }, async unhide_all() { return true; },
   async set_setting() { return true; }, async power(a) { toast(`(demo) ${a}`); return true; },
   async list_displays() { return [{ device: 'd1', name: 'Demo display', width: 1920, height: 1080, primary: true, current: true }]; },
   async move_to_display() { return true; },
@@ -44,7 +46,7 @@ const DemoApi = {
   async get_owned() { return { ok: true, games: ['Cloud Harbor', 'Glass Moon', 'Rust Orchard'].map((n, i) => ({ id: 'own:' + i, name: n, portrait: null, wide: null, stores: [{ source: ['steam', 'epic', 'gog'][i], install: '' }] })) }; },
   async install_owned() { return true; },
   async get_stores() { return [{ id: 'steam', name: 'Steam', installed: true, on: true, scanned: true, owned: true, games: 6 }, { id: 'battlenet', name: 'Battle.net', installed: true, on: true, scanned: false, owned: false, games: 0 }, { id: 'ea', name: 'EA app', installed: false, on: true, scanned: false, owned: false, games: 0 }]; },
-  async set_store() { return true; }, async open_store() { return true; },
+  async set_store() { return true; }, async open_store() { return true; }, async set_launch_args(id, t) { return { ok: true, args: t.trim() }; },
   async get_drives() { return [{ letter: 'C', label: 'System', kind: 'nvme', total: 1e12, free: 1.9e11 }, { letter: 'E', label: 'Games', kind: 'hdd', total: 4e12, free: 2.9e12 }]; }, async get_installer_folders() { return []; }, async uninstall_info() { return null; }, async uninstall_game() { return true; }, async is_installed() { return true; }, async open_settings_apps() { return true; }, async add_installer_folder() { return null; }, async remove_installer_folder() { return true; },
 };
 
@@ -56,6 +58,14 @@ window.launcherEvent = (type, data) => {
     g.art = data.art;
     document.querySelectorAll(`.tile[data-id="${CSS.escape(g.id)}"]`).forEach(el => paintTile(el, g));
     if (currentGame() === g) showGame(g, true);
+  } else if (type === 'game-size') {
+    S.sizes[data.id] = data.size;  // kept, in case it lands before the details do
+    if (S.det.info && S.det.info.id === data.id) { S.det.info.size = data.size; paintDetailsPanel(); }
+  } else if (type === 'move-progress') {
+    S.det.progress = data;
+    if (S.modal && S.modal.moving === data.id) $('#modal-text').textContent = moveProgressText(data);
+  } else if (type === 'move-done') {
+    moveDone(data);
   } else if (type === 'fix-done') {
     const g = S.byId[data.id];
     if (!g) return;
@@ -81,6 +91,12 @@ window.launcherEvent = (type, data) => {
     if (S.launching && S.launching.id === data.id) {
       $('#launching').classList.add('running');
       $('#launch-status').textContent = 'Playing';
+    }
+  } else if (type === 'game-status') {
+    // the launch screen sits behind the game while it runs, so it's what shows the moment the game closes
+    if (S.launching && S.launching.id === data.id) {
+      const g = S.byId[data.id];
+      $('#launch-status').textContent = data.status === 'window' ? 'Playing' : `Welcome back${g ? ` from ${g.name}` : ''}`;
     }
   } else if (type === 'game-exited') {
     setTimeout(() => refreshSteam(true), 3000);
@@ -126,12 +142,16 @@ function hue(name) {
 
 // ================================================================= glyphs & hints
 const GLYPHS = {
-  xbox: { a: ['A', 'xa'], b: ['B', 'xb'], x: ['X', 'xx'], y: ['Y', 'xy'], lb: ['LB', 'pill'], rb: ['RB', 'pill'], lt: ['LT', 'pill'], rt: ['RT', 'pill'], menu: ['☰', ''] },
-  ps: { a: ['✕', 'ps pa'], b: ['○', 'ps pb'], x: ['□', 'ps px'], y: ['△', 'ps py'], lb: ['L1', 'pill'], rb: ['R1', 'pill'], lt: ['L2', 'pill'], rt: ['R2', 'pill'], menu: ['☰', 'ps'] },
-  keyboard: { a: ['Enter', 'key'], b: ['Esc', 'key'], x: ['X', 'key'], y: ['F', 'key'], lb: ['Q', 'key'], rb: ['E', 'key'], lt: ['Z', 'key'], rt: ['C', 'key'], menu: ['Tab', 'key'] },
+  xbox: { a: ['A', 'xa'], b: ['B', 'xb'], x: ['X', 'xx'], y: ['Y', 'xy'], lb: ['LB', 'pill'], rb: ['RB', 'pill'], lt: ['LT', 'pill'], rt: ['RT', 'pill'], menu: ['☰', ''], view: ['⧉', 'pill'] },
+  ps: { a: ['✕', 'ps pa'], b: ['○', 'ps pb'], x: ['□', 'ps px'], y: ['△', 'ps py'], lb: ['L1', 'pill'], rb: ['R1', 'pill'], lt: ['L2', 'pill'], rt: ['R2', 'pill'], menu: ['☰', 'ps'], view: ['Share', 'pill'] },
+  keyboard: { a: ['Enter', 'key'], b: ['Esc', 'key'], x: ['X', 'key'], y: ['F', 'key'], lb: ['Q', 'key'], rb: ['E', 'key'], lt: ['Z', 'key'], rt: ['C', 'key'], menu: ['Tab', 'key'], view: ['P', 'key'] },
 };
 function glyph(action) {
-  const [label, cls] = GLYPHS[Input.device][action];
+  let [label, cls] = GLYPHS[Input.device][action];
+  if (action === 'view') {  // the same button is printed differently on each pad
+    if (Input.model === 'ps5') label = 'Create';
+    else if (['switch', 'joycon', '8bitdo'].includes(Input.model)) label = '−';
+  }
   return `<span class="glyph ${cls}">${label}</span>`;
 }
 function renderHints() {
@@ -140,45 +160,87 @@ function renderHints() {
   else if (S.view === 'manage') list = [...(S.own.items.length ? [['a', S.own.items[0].storeLink ? 'Open' : 'Install']] : []), ['y', 'Refresh'], ['b', 'Home'], ['menu', 'Menu']];
   else if (S.view === 'library' && S.lib.zone === 'filters') list = [['a', 'Change'], ...(LIB_FILTERS.some(filterActive) ? [['x', 'Clear filters']] : []), ['b', 'Home'], ['menu', 'Menu']];
   else if (S.view === 'home' && S.home.zone === 'genres') list = [['a', 'Show games'], ['menu', 'Menu']];
+  else if (S.view === 'details' && S.det.game) {
+    const act = detailActions()[S.det.index];
+    list = [['a', act ? act.label : 'Select'], ['x', 'Options'], ['y', S.det.game.favorite ? 'Unfavorite' : 'Favorite'], ['b', 'Back'], ['menu', 'Menu']];
+  }
   else {
     const g = currentGame();
     if (!g) list = [['a', 'Open'], ['menu', 'Menu']];
-    else list = [['a', 'Play'], ['x', 'Options'], ['y', g.favorite ? 'Unfavorite' : 'Favorite'], ['menu', 'Menu']];
+    else list = [['a', S.view === 'library' ? 'Details' : 'Play'], ['x', 'Options'], ['y', g.favorite ? 'Unfavorite' : 'Favorite'], ['menu', 'Menu']];
     if (S.view === 'library') list.splice(1, 0, ['b', 'Home']);
   }
   $('#hints').innerHTML = list.map(([a, t]) => `<span class="hint">${glyph(a)}${t}</span>`).join('');
   document.querySelectorAll('.bumper, .trig').forEach(el => { el.innerHTML = glyph(el.dataset.act); });
 }
+// The input in use, top right: line drawings of each kind of controller (stroked in the text colour).
+const PAD_BODY = 'M14 6h20c5 0 8 3 9.5 8l2.5 10c1 4-2 7-5 7-2 0-3.5-1-5-3l-3-4H15l-3 4c-1.5 2-3 3-5 3-3 0-6-3-5-7l2.5-10C6 9 9 6 14 6Z';
+const PS_BODY = 'M12 7h24c4 0 6.5 2 8 6l3 11c1 4-1.5 7-4.5 7-2.2 0-3.6-1.4-4.8-3.4L34 22H14l-3.7 5.6C9.1 29.6 7.7 31 5.5 31 2.5 31 0 28 1 24l3-11c1.5-4 4-6 8-6Z';
+const dpad = (x, y) => `<path d="M${x - 1} ${y - 3.2}h2v2.2h2.2v2H${x + 1}v2.2h-2v-2.2h-2.2v-2H${x - 1}Z" class="f"/>`;
+const face = (x, y) => [[0, -2.6], [2.6, 0], [0, 2.6], [-2.6, 0]].map(([a, b]) => `<circle cx="${x + a}" cy="${y + b}" r="1.1" class="f"/>`).join('');
+const PAD_ICONS = {
+  keyboard: ['Keyboard and mouse', '<rect x="1.5" y="10" width="31" height="16" rx="2.5"/>' +
+    [13.5, 17.5].map(y => [6, 10, 14, 18, 22, 26].map(x => `<rect x="${x - .9}" y="${y - .9}" width="1.8" height="1.8" rx=".4" class="f"/>`).join('')).join('') +
+    '<path d="M10 22h14"/><rect x="36" y="9" width="11" height="18" rx="5.5"/><path d="M41.5 9v6"/>'],
+  xbox: ['Xbox controller', `<path d="${PAD_BODY}"/><circle cx="14" cy="13" r="3"/><circle cx="30" cy="20" r="2.6"/>${dpad(19, 20)}${face(35, 12.5)}<circle cx="24" cy="10.5" r="1.7"/>`],
+  ps5: ['PlayStation 5 controller', `<path d="${PS_BODY}"/><rect x="17" y="9" width="14" height="7" rx="1.6"/><circle cx="18.5" cy="21" r="2.6"/><circle cx="29.5" cy="21" r="2.6"/>${dpad(10, 15)}${face(38, 15)}`],
+  ps4: ['PlayStation 4 controller', `<path d="${PS_BODY}"/><rect x="18" y="9" width="12" height="6.5" rx="1"/><path d="M19.5 7v-1.5h9V7"/><circle cx="18.5" cy="21" r="2.6"/><circle cx="29.5" cy="21" r="2.6"/>${dpad(10, 15)}${face(38, 15)}`],
+  ps3: ['PlayStation 3 controller', `<path d="${PS_BODY}"/><circle cx="18.5" cy="20" r="2.6"/><circle cx="29.5" cy="20" r="2.6"/><path d="M20 12h2.5M25.5 12H28"/><circle cx="24" cy="15" r="1.3" class="f"/>${dpad(10, 15)}${face(38, 15)}`],
+  switch: ['Switch Pro controller', `<path d="${PAD_BODY}"/><circle cx="14" cy="13" r="3"/><circle cx="30" cy="20" r="2.6"/>${dpad(19, 20)}${face(35, 12.5)}<path d="M20 10h2M27 10h-2M26 9v2"/>`],
+  joycon: ['Joy-Con', '<rect x="9" y="2" width="12" height="28" rx="6"/><rect x="27" y="2" width="12" height="28" rx="6"/><circle cx="15" cy="10" r="2.4"/><circle cx="33" cy="20" r="2.4"/>' + dpad(15, 20) + face(33, 10)],
+  '8bitdo': ['8BitDo controller', `<rect x="2" y="5" width="44" height="21" rx="10.5"/>${dpad(11, 13.5)}${face(37, 13.5)}<circle cx="18.5" cy="20.5" r="2.4"/><circle cx="29.5" cy="20.5" r="2.4"/><path d="M20.5 12.5l2-1.5M25.5 12.5l2-1.5"/>`],
+  steam: ['Steam controller', `<path d="${PAD_BODY}"/><circle cx="14" cy="14" r="4"/><circle cx="34" cy="14" r="4"/><circle cx="19.5" cy="22" r="2.2"/>${face(29, 22)}`],
+  generic: ['Controller', `<path d="${PAD_BODY}"/><circle cx="14" cy="13" r="3"/><circle cx="30" cy="20" r="2.6"/>${dpad(19, 20)}${face(35, 12.5)}`],
+};
+function paintPad() {
+  const [label, svg] = PAD_ICONS[Input.model] || PAD_ICONS.generic, el = $('#pad-indicator');
+  if (el.dataset.model === Input.model) return;
+  el.dataset.model = Input.model;
+  el.title = label;
+  el.innerHTML = `<svg viewBox="0 0 48 32">${svg}</svg>`;
+}
+paintPad();
 Input.onDeviceChange(() => {
+  paintPad();
   renderHints();
   if (S.view === 'home' && S.games.length) showGame(currentGame(), true);
 });
 
 // ================================================================= background
 let bgFront = 0, bgUrl = null, bgTimer = null;
+// While a direction is held, the background keeps up at a steady pace (a quicker cross-fade every
+// 300 ms) rather than waiting for the input to settle, which it never does until the key is let go.
+let bgWant = null;
 function setBackground(g) {
+  bgWant = g;
+  if (Input.repeating) { if (!bgTimer) bgTimer = setTimeout(paintBackground, 300); return; }
+  clearTimeout(bgTimer);
+  bgTimer = setTimeout(paintBackground, 140);
+}
+function paintBackground() {
+  bgTimer = null;
+  const g = bgWant;
   const art = (g && g.art) || {};
   const url = art.hero || art.header || art.portrait || null;
   const soft = !art.hero && !!url;
-  clearTimeout(bgTimer);
-  bgTimer = setTimeout(() => {
-    if (url === bgUrl) return;
+  if (url === bgUrl) return;
+  const apply = () => {
+    if (bgWant !== g) return;  // moved on while it loaded: the newer one paints instead
     bgUrl = url;
+    $('#bg').classList.toggle('quick', Input.repeating);
     const layers = document.querySelectorAll('.bg-layer');
     const next = layers[1 - bgFront], prev = layers[bgFront];
-    const apply = () => {
-      next.style.backgroundImage = url ? `url("${url}")` : '';
-      next.style.backgroundColor = url ? '' : `hsl(${g ? hue(g.name) : 220} 35% 14%)`;
-      next.classList.toggle('soft', soft);
-      next.classList.add('on');
-      prev.classList.remove('on');
-      bgFront = 1 - bgFront;
-    };
-    if (!url) return apply();
-    const img = new Image();
-    img.onload = img.onerror = apply;
-    img.src = url;
-  }, 140);
+    next.style.backgroundImage = url ? `url("${url}")` : '';
+    next.style.backgroundColor = url ? '' : `hsl(${g ? hue(g.name) : 220} 35% 14%)`;
+    next.classList.toggle('soft', soft);
+    next.classList.add('on');
+    prev.classList.remove('on');
+    bgFront = 1 - bgFront;
+  };
+  if (!url) return apply();
+  const img = new Image();
+  img.onload = img.onerror = apply;
+  img.src = url;
 }
 
 // ================================================================= tiles
@@ -213,8 +275,59 @@ function bindPointer(el, onFocus, onActivate) {
   });
   el.addEventListener('click', () => { onFocus(); onActivate(); });
 }
-function scrollIntoViewIfNeeded(el, opts) {
-  el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest', ...opts });
+// Bring the focused element into view with a scroll that follows the focus rather than restarting:
+// each frame covers a share of the distance left to wherever the focus is now. A held direction
+// just keeps moving the target, so the row glides along with it instead of lagging and snapping.
+const glides = new WeakMap();  // scroll container -> { x, y, tx, ty, raf }
+function scrollIntoViewIfNeeded(el) {
+  for (const axis of ['x', 'y']) {
+    const box = scrollParent(el, axis);
+    if (box) glideTo(box, axis, el);
+  }
+}
+function scrollParent(el, axis) {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const cs = getComputedStyle(p), o = axis === 'x' ? cs.overflowX : cs.overflowY;
+    const room = axis === 'x' ? p.scrollWidth > p.clientWidth : p.scrollHeight > p.clientHeight;
+    if (room && (o === 'auto' || o === 'scroll')) return p;
+  }
+  return null;
+}
+function glideTo(box, axis, el) {
+  const X = axis === 'x', g = glides.get(box) || {};
+  const now = X ? box.scrollLeft : box.scrollTop;
+  const moving = g.raf && g['t' + axis] != null;
+  if (!moving) g[axis] = now;                      // not gliding on this axis: start from where it is
+  const target = moving ? g['t' + axis] : now;
+  const b = box.getBoundingClientRect(), r = el.getBoundingClientRect();
+  const size = X ? box.clientWidth : box.clientHeight, max = (X ? box.scrollWidth : box.scrollHeight) - size;
+  const start = (X ? r.left - b.left : r.top - b.top) + now, end = start + (X ? r.width : r.height);
+  // held: look one item ahead, so the scroll leads the focus and the focused item never trails off the edge
+  const pad = (parseFloat(getComputedStyle(box)[X ? 'scrollPaddingLeft' : 'scrollPaddingTop']) || 0) +
+    (Input.repeating ? Math.min(end - start, size / 4) : 0);
+  let t = target;
+  if (start - pad < t) t = start - pad;
+  else if (end + pad > t + size) t = end + pad - size;
+  t = Math.max(0, Math.min(max, t));
+  g['t' + axis] = t;
+  glides.set(box, g);
+  if (g.raf) return;
+  let last = performance.now();
+  const step = time => {
+    const dt = Math.min(64, time - last); last = time;
+    let busy = false;
+    for (const a of ['x', 'y']) {
+      if (g['t' + a] == null) continue;
+      const cur = a === 'x' ? box.scrollLeft : box.scrollTop;
+      if (Math.abs(cur - g[a]) > 2) { g['t' + a] = null; continue; }  // something else scrolled it: let go
+      const left = g['t' + a] - g[a];
+      g[a] = Math.abs(left) < .5 ? g['t' + a] : g[a] + left * (1 - Math.exp(-dt / 50));
+      if (a === 'x') box.scrollLeft = g[a]; else box.scrollTop = g[a];
+      if (g[a] === g['t' + a]) g['t' + a] = null; else busy = true;
+    }
+    g.raf = busy ? requestAnimationFrame(step) : 0;
+  };
+  g.raf = requestAnimationFrame(step);
 }
 
 // ================================================================= game data helpers
@@ -317,7 +430,7 @@ function tagIcon(f) {
 
 let heroId = null;
 function showGame(g, force) {
-  if (S.view !== 'home') { setBackground(g); return; }
+  if (S.view !== 'home' && S.view !== 'details') { setBackground(g); return; }
   const id = g ? g.id : '__all';
   if (id === heroId && !force) return;
   const changed = id !== heroId;
@@ -359,12 +472,12 @@ function showGame(g, force) {
     if (g.last_played) f += fact('Last played', fmtAgo(g.last_played).replace(/^Played /, ''));
     facts.innerHTML = f;
     tags.innerHTML = (m.features || []).map(x => `<span class="tag">${tagIcon(x)}${esc(x)}</span>`).join('');
-    actions.innerHTML = `<span class="btn">${glyph('a')}Play</span><span class="btn ghost">${glyph('x')}Options</span>`;
+    if (S.view === 'details') paintDetailActions();
+    else actions.innerHTML = `<span class="btn">${glyph('a')}Play</span><span class="btn ghost">${glyph('x')}Options</span>`;
   }
-  if (changed) {
-    const hero = $('#hero');
-    hero.classList.remove('swap'); void hero.offsetWidth; hero.classList.add('swap');
-  }
+  const hero = $('#hero');
+  if (changed && Input.repeating) hero.classList.remove('swap');  // held: show each game at once
+  else if (changed) { hero.classList.remove('swap'); void hero.offsetWidth; hero.classList.add('swap'); }
   setBackground(g);
   fitHero();
 }
@@ -389,6 +502,177 @@ function fitHero() {
 addEventListener('resize', () => { clearTimeout(fitHero.t); fitHero.t = setTimeout(fitHero, 150); });
 function fact(label, value, html) {
   return `<div><dt>${label}</dt><dd>${html ? value : esc(value)}</dd></div>`;
+}
+
+// ================================================================= GAME DETAILS
+// Game Management (the library grid) opens a game's page: the same details as Home, plus where it's
+// installed, how big it is, which drive it's on, and actions to play, move or uninstall it.
+function openDetails(g) {
+  S.det.game = g; S.det.index = 0; S.det.info = null;
+  heroId = null;
+  const at = S.lib.items.indexOf(g);  // coming back lands on the same tile
+  if (at >= 0) S.lib.index = at;
+  if (S.view === 'details') { renderDetails(); renderHints(); } else setView('details');
+}
+function detailActions() {
+  const g = S.det.game, info = S.det.info;
+  if (!g) return [];
+  const acts = [{ id: 'play', label: 'Play' }, { id: 'options', label: 'Options' }];
+  if (info && info.args_how) acts.push({ id: 'args', label: 'Launch options' });
+  if (!info || info.exists) acts.push({ id: 'folder', label: 'Open folder' });
+  if (!info || info.move.how) acts.push({ id: 'move', label: 'Move' });
+  acts.push({ id: 'uninstall', label: 'Uninstall' });
+  return acts;
+}
+async function renderDetails() {
+  const g = S.det.game;
+  if (!g) return;
+  showGame(g, true);
+  paintDetailActions();
+  paintDetailsPanel();
+  const info = await api.game_details(g.id);
+  if (S.det.game !== g) return;
+  if (info && info.size == null && S.sizes[g.id] != null) info.size = S.sizes[g.id];
+  S.det.info = info;
+  S.det.index = Math.min(S.det.index, detailActions().length - 1);
+  paintDetailActions();
+  paintDetailsPanel();
+  renderHints();
+}
+function paintDetailActions() {
+  const acts = detailActions();
+  $('#hero-actions').innerHTML = acts.map((a, i) => {
+    const on = i === S.det.index;
+    return `<span class="btn det-btn${on ? ' focused' : ' ghost'}${a.id === 'uninstall' ? ' danger' : ''}" data-i="${i}">${on ? glyph('a') : ''}${esc(a.label)}</span>`;
+  }).join('');
+  $('#hero-actions').querySelectorAll('.det-btn').forEach(b => bindPointer(b,
+    () => { S.det.index = +b.dataset.i; paintDetailActions(); renderHints(); }, () => runDetailAction()));
+}
+function paintDetailsPanel() {
+  const el = $('#details-panel'), info = S.det.info, g = S.det.game;
+  if (!g) { el.innerHTML = ''; return; }
+  if (!info) { el.innerHTML = '<div class="det-card loading">Looking at the install…</div>'; return; }
+  const cell = (label, value, cls = '') => `<div class="det-cell ${cls}"><dt>${label}</dt><dd>${value}</dd></div>`;
+  const launchWith = info.launch_type === 'cmd'
+    ? esc((info.launch.match(/^"([^"]+)"/) || [null, info.launch])[1].split('\\').pop())
+    : esc(info.launch.replace(/^(\w[\w.+-]*):\/*/, '$1: ').slice(0, 60));
+  const extras = [g.elevated && 'Always runs as admin', g.steam_share && 'Shown in Steam when played'].filter(Boolean);
+  el.innerHTML = `<div class="det-card">
+    <div class="det-drive">${info.drive ? driveHtml(info.drive) : '<div class="drive-name">Drive unknown</div>'}</div>
+    <dl class="det-grid">
+      ${cell('Installed in', info.exists ? `<span class="path">${esc(info.folder)}</span>` : `<span class="missing">${esc(info.folder || 'Unknown')} · not found</span>`, 'wide')}
+      ${cell('Size on disk', info.exists ? (info.size == null ? '<span class="measuring">Measuring…</span>' : fmtBytes(info.size)) : '–')}
+      ${cell('Store', esc(info.store_name) + (info.store_ref ? `<small>${esc(info.store_ref)}</small>` : ''))}
+      ${cell('Installed on', info.installed ? new Date(info.installed * 1000).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' }) : '–')}
+      ${cell('Starts with', launchWith || '–')}
+      ${cell('Launch options', info.args ? `<span class="path">${esc(info.args)}</span>`
+        : info.args_how ? '<span class="measuring">None</span>' : `<span class="measuring">Set in ${esc(info.store_name)}</span>`)}
+      ${extras.length ? cell('Settings', esc(extras.join(' · '))) : ''}
+    </dl></div>`;
+}
+function detailsInput(action) {
+  const acts = detailActions(), g = S.det.game;
+  if (action === 'b') { Sfx.play('back'); setView('library'); return; }
+  if (action === 'left' || action === 'right') {
+    const i = S.det.index + (action === 'right' ? 1 : -1);
+    if (i >= 0 && i < acts.length) { S.det.index = i; Sfx.play('move'); paintDetailActions(); renderHints(); }
+    return;
+  }
+  if (action === 'a') runDetailAction();
+  else if (action === 'x' && g) gameOptions(g);
+  else if (action === 'y' && g) toggleFavorite(g);
+}
+function runDetailAction() {
+  const g = S.det.game, act = detailActions()[S.det.index];
+  if (!g || !act) return;
+  if (act.id === 'play') launch(g);
+  else if (act.id === 'options') gameOptions(g);
+  else if (act.id === 'args') editLaunchArgs(g);
+  else if (act.id === 'folder') api.open_game_folder(g.id).then(ok => { if (!ok) toast("Couldn't open the folder"); });
+  else if (act.id === 'move') moveGame(g);
+  else if (act.id === 'uninstall') confirmUninstall(g);
+}
+
+// Launch options: extra command-line parameters, such as -dx11. Games started from their own .exe
+// get them added to the command; Steam games get them through Steam (steam.exe -applaunch).
+function editLaunchArgs(g) {
+  const info = S.det.info;
+  const field = { input: true, label: 'Launch options', value: info.args || '', placeholder: 'For example -dx11' };
+  const how = (info.args_how === 'steam'
+    ? "Passed to the game through Steam when it's started from here. Options set in Steam's own Properties apply too."
+    : 'Added to the command that starts the game.') +
+    (g.elevated ? ' This game always runs as admin, so Windows asks once to update that when you save.' : '');
+  const save = async text => {
+    const r = await api.set_launch_args(g.id, text);
+    if (!r.ok) { toast(r.error || "Couldn't save the launch options"); return; }
+    info.args = r.args;
+    paintDetailsPanel();
+    toast(r.args ? `Launch options saved: ${r.args}` : 'Launch options cleared');
+    if (r.note) setTimeout(() => toast(r.note), 2600);
+  };
+  const items = [field, { label: 'Save', primary: true, action: () => save(field.value) }];
+  if (info.args) items.push({ label: 'Clear', action: () => save('') });
+  items.push({ label: 'Back', action: () => {} });
+  openModal(`Launch options for ${g.name}`, `${how} Separate them with spaces, as on a command line.`, items, { back: () => {} });
+}
+
+// Moving: stores with their own Move do it themselves; games added by hand the launcher moves.
+async function moveGame(g) {
+  const info = S.det.info || await api.game_details(g.id);
+  const plan = info.move, back = () => {};
+  const storeName = info.store_name;
+  if (plan.how === 'store' || plan.how === 'launcher') {
+    openModal(`Move ${g.name}`, plan.label, [
+      { label: `Open ${plan.store === 'xbox' ? 'Installed apps' : storeName}`, primary: true, action: async () => { if (!await api.move_open_store(g.id)) toast(`Couldn't open ${storeName}`); } },
+      { label: 'Back', action: back },
+    ], { back });
+    return;
+  }
+  if (plan.how !== 'self') { openModal(`Move ${g.name}`, plan.label, [{ label: 'Back', action: back }], { back }); return; }
+  const warn = info.uninstall && info.uninstall.how === 'registry' ? ' Its Windows uninstaller will still look in the old folder, so to uninstall it later, use Uninstall here (it opens the folder) or delete the folder.' : '';
+  openModal(`Move ${g.name}`, `Now in ${info.folder}${info.size ? ` (${fmtBytes(info.size)})` : ''}. ${plan.label}${warn}`, [
+    { label: 'Choose a new location…', primary: true, action: () => pickMove(g) },
+    { label: 'Back', action: back },
+  ], { back });
+}
+async function pickMove(g) {
+  const r = await api.move_pick(g.id);
+  if (!r) { moveGame(g); return; }
+  if (!r.ok) { Sfx.play('error'); openModal("Can't move it there", r.error, [{ label: 'Choose another location…', action: () => pickMove(g) }, { label: 'Back', action: () => moveGame(g) }]); return; }
+  openModal(`Move ${g.name}?`, `To ${r.dest}. ` + (r.same_drive ? 'Same drive, so it takes a moment.' : `${fmtBytes(r.size)} to copy to the other drive. This can take a while; the old folder is removed once the copy is checked.`), [
+    { label: 'Move', primary: true, action: () => startMove(g, r.parent) },
+    { label: 'Cancel', action: () => moveGame(g) },
+  ]);
+}
+async function startMove(g, parent) {
+  const r = await api.move_start(g.id, parent);
+  if (!r.ok) { Sfx.play('error'); toast(r.error); return; }
+  S.det.moving = g.id;
+  S.det.progress = { id: g.id, done: 0, total: r.size };
+  showMoveProgress(g);
+}
+function moveProgressText(p) {
+  const pct = p.total ? Math.min(100, Math.floor(p.done / p.total * 100)) : 0;
+  return `${pct}% · ${fmtBytes(p.done)} of ${fmtBytes(p.total)} copied. You can hide this; the move carries on.`;
+}
+function showMoveProgress(g) {
+  openModal(`Moving ${g.name}…`, moveProgressText(S.det.progress), [{ label: 'Hide', action: () => {} }]);
+  S.modal.moving = g.id;
+}
+async function moveDone(data) {
+  const g = S.byId[data.id];
+  S.det.moving = null;
+  if (S.modal && S.modal.moving === data.id) closeModal();
+  if (!data.ok) {
+    Sfx.play('error');
+    openModal(`Couldn't move ${g ? g.name : 'the game'}`, `${data.error} The game is still where it was.`, [{ label: 'OK', action: () => {} }]);
+    return;
+  }
+  await loadLibrary();
+  const fresh = S.byId[data.id];
+  if (S.view === 'details' && S.det.game && S.det.game.id === data.id && fresh) { S.det.game = fresh; S.det.info = null; renderDetails(); }
+  if (data.notes && data.notes.length) openModal(`${fresh ? fresh.name : 'Game'} moved`, `Now in ${data.path}. ` + data.notes.join(' '), [{ label: 'OK', action: () => {} }]);
+  else toast(`${fresh ? fresh.name : 'Game'} moved to ${data.path}`);
 }
 
 // ================================================================= LIBRARY
@@ -508,7 +792,7 @@ function focusLib(zone, i, silent) {
   if (zone === 'filters') S.lib.filterIndex = i; else S.lib.index = i;
   [...chips].forEach((c, j) => c.classList.toggle('focused', zone === 'filters' && j === i));
   [...tiles].forEach((t, j) => t.classList.toggle('focused', zone === 'grid' && j === i));
-  if (zone === 'grid') scrollIntoViewIfNeeded(tiles[i], { block: 'nearest' });
+  if (zone === 'grid') scrollIntoViewIfNeeded(tiles[i]);
   setBackground(currentGame() || S.lib.items[0]);
   renderHints();
 }
@@ -541,7 +825,7 @@ async function openManage(refresh) {
   renderManage(true);
   if (refresh) toast(`Found ${O.games.length} games you own but haven't installed`);
 }
-// local drives, bottom left of Game Management: a ring showing how full each one is,
+// local drives, bottom left of Install Game: a ring showing how full each one is,
 // with the kind of storage drawn in the middle
 const DRIVE_ICONS = {
   hdd: '<rect x="4" y="2.5" width="16" height="19" rx="2"/><circle cx="12" cy="10.5" r="5"/><circle cx="12" cy="10.5" r="1" fill="currentColor"/><path d="M12 10.5l4.5 7.5"/>',
@@ -552,11 +836,15 @@ const DRIVE_ICONS = {
   disk: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h.01M17 14h-6"/>',
 };
 const DRIVE_KINDS = { hdd: 'Hard drive', ssd: 'SSD', nvme: 'NVMe SSD', usb: 'USB drive', sd: 'SD card', disk: 'Drive' };
+// the same list sits bottom left of both Game Management and Install Game
 async function renderDrives() {
-  const el = $('#drives');
   const list = await api.get_drives().catch(() => []);
+  const html = (list || []).map(driveHtml).join('');
+  document.querySelectorAll('.drives').forEach(el => { if (el.innerHTML !== html) el.innerHTML = html; });
+}
+function driveHtml(d) {
   const R = 15, C = 2 * Math.PI * R;
-  el.innerHTML = (list || []).map(d => {
+  {
     const used = d.total ? 1 - d.free / d.total : 0, kind = DRIVE_ICONS[d.kind] ? d.kind : 'disk';
     return `<div class="drive${used > .9 ? ' full' : ''}" title="${esc(DRIVE_KINDS[kind])}">
       <div class="ring"><svg viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="${R}"/>
@@ -564,7 +852,7 @@ async function renderDrives() {
         <svg class="kind" viewBox="0 0 24 24">${DRIVE_ICONS[kind]}</svg></div>
       <div class="drive-text"><div class="drive-name">${esc(d.label || 'Local Disk')} <span>${d.letter}:</span></div>
         <div class="drive-free">${fmtBytes(d.free)} free of ${fmtBytes(d.total)}</div></div></div>`;
-  }).join('');
+  }
 }
 function renderManage(keepFocus) {
   const O = S.own;
@@ -656,7 +944,7 @@ function focusManage(zone, i, silent) {
   O.zone = 'list';
   O.index = i;
   [...rows].forEach((r, j) => r.classList.toggle('focused', j === i));
-  if (rows[i]) scrollIntoViewIfNeeded(rows[i], { block: 'nearest' });
+  if (rows[i]) scrollIntoViewIfNeeded(rows[i]);
   const g = O.items[i] && !O.items[i].storeLink ? O.items[i] : null;
   setBackground(g ? { name: g.name, art: { hero: g.wide || undefined, portrait: g.portrait || undefined } } : null);
   renderHints();
@@ -727,12 +1015,14 @@ function setView(v) {
   if (v === S.view) return;
   S.view = v;
   document.body.dataset.view = v;
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === v));
-  $('#view-home').classList.toggle('active', v === 'home');
+  const tab = v === 'details' ? 'library' : v;  // a game's details page belongs to Game Management
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === tab));
+  $('#view-home').classList.toggle('active', v === 'home' || v === 'details');
   $('#view-library').classList.toggle('active', v === 'library');
   $('#view-manage').classList.toggle('active', v === 'manage');
-  if (v === 'library') { S.lib.zone = 'grid'; renderLibrary(true); }
+  if (v === 'library') { S.lib.zone = 'grid'; renderLibrary(true); renderDrives(); }
   else if (v === 'manage') openManage();
+  else if (v === 'details') renderDetails();
   else { heroId = null; focusHome(S.home.index, true); }
   renderHints();
 }
@@ -740,6 +1030,7 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
 
 function currentGame() {
   if (S.view === 'home') return S.home.items[S.home.index] || null;
+  if (S.view === 'details') return S.det.game;
   if (S.view === 'manage') return null;
   if (S.lib.zone === 'grid') return S.lib.items[S.lib.index] || null;
   return null;
@@ -749,11 +1040,15 @@ function currentGame() {
 function activate() {
   if (S.view === 'library' && S.lib.zone === 'filters') { openFilter(S.lib.filterIndex); return; }
   if (S.view === 'home' && S.home.zone === 'genres') { S.home.zone = 'row'; renderHomeGenres(); focusHome(S.home.index); return; }
+  if (S.view === 'details') { runDetailAction(); return; }
   const g = currentGame();
-  if (g) launch(g);
+  if (!g) return;
+  if (S.view === 'library') { Sfx.play('select'); openDetails(g); return; }  // Game Management: the game's page first
+  launch(g);
 }
 
 async function launch(g) {
+  if (S.det.moving === g.id) { Sfx.play('error'); toast(`${g.name} is being moved`); return; }
   Sfx.play('launch');
   Music.stop(1.2);
   showLaunching(g);
@@ -774,9 +1069,42 @@ function showLaunching(g) {
   const el = $('#launching');
   el.classList.remove('running');
   el.querySelector('.launch-bg').style.backgroundImage = art.hero || art.header || art.portrait ? `url("${art.hero || art.header || art.portrait}")` : '';
-  $('#launch-brand').innerHTML = art.logo ? `<img src="${art.logo}">` : `<h1>${esc(g.name)}</h1>`;
+  const brand = $('#launch-brand');
+  el.classList.remove('dark-logo');
+  brand.innerHTML = art.logo ? `<img src="${art.logo}">` : `<h1>${esc(g.name)}</h1>`;
+  const img = brand.querySelector('img');
+  if (img) {
+    const check = () => el.classList.toggle('dark-logo', logoIsDark(img));  // light glow under logo and text
+    if (img.complete && img.naturalWidth) check(); else img.onload = check;
+  }
   $('#launch-status').textContent = `Starting ${g.name}`;
   el.hidden = false;
+}
+// Is a logo hard to read on dark art? Judged by its outline (where it meets the background) and how
+// much of it is bright: Assetto Corsa (outline 95% dark, 0% bright), Portal (63%, 32%) and Forza Horizon 6
+// (71%, 40%) are; Diablo IV (41% dark outline, dark shading inside bright letters) and logos with a
+// dark stroke around a bright fill (Red Dead Redemption 2: 100%, 48%) aren't.
+function logoIsDark(img) {
+  try {
+    const w = 128, h = Math.max(1, Math.round(w * img.naturalHeight / img.naturalWidth));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, w, h);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const opaque = (x, y) => x >= 0 && y >= 0 && x < w && y < h && d[(y * w + x) * 4 + 3] >= 128;
+    let n = 0, bright = 0, edge = 0, darkEdge = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!opaque(x, y)) continue;
+      const i = (y * w + x) * 4, lum = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      n++;
+      if (lum > 110) bright++;
+      if (!opaque(x + 1, y) || !opaque(x - 1, y) || !opaque(x, y + 1) || !opaque(x, y - 1)) {
+        edge++;
+        if (lum < 70) darkEdge++;
+      }
+    }
+    return n > 0 && edge > 0 && darkEdge / edge >= 0.6 && bright / n < 0.45;
+  } catch (e) { return false; }  // art from another site can't be read: leave it as it is
 }
 function hideLaunching() {
   S.launching = null;
@@ -844,7 +1172,7 @@ function gameOptions(g) {
 async function fixGame(g, query) {
   const back = () => gameOptions(g);
   openModal(`Fix ${g.name}`, 'Searching Steam…', [{ label: 'Back', action: back }], { back });
-  const res = await api.fix_search(g.id, query || g.name);
+  const [res, sg] = await Promise.all([api.fix_search(g.id, query || g.name), api.sgdb_status()]);
   if (!S.modal || $('#modal-title').textContent !== `Fix ${g.name}`) return;  // closed while searching
   const search = { input: true, label: 'Search', value: query || g.name, placeholder: 'Game name' };
   const items = [search,
@@ -852,6 +1180,8 @@ async function fixGame(g, query) {
     ...res.results.map(r => ({ label: r.name, detail: `Steam · app ${r.appid}`, sub: r.appid === res.current ? 'Current' : '',
       action: () => runFix(g, r.appid) })),
     { label: 'Download again as it is', detail: res.current ? 'Keeps the current match' : 'Looks the game up by its name', action: () => runFix(g, null) },
+    { label: 'Artwork from SteamGridDB', detail: sg.has_key ? 'On: fills in logos and art the stores don\'t have' : 'Off: add a free key for logos and art the stores don\'t have',
+      sub: '›', action: () => sgdbMenu(() => fixGame(g, query)) },
   ];
   const text = res.results.length
     ? 'Pick the game that matches. Its box art, description and details are downloaded again, and the launcher remembers your pick.'
@@ -927,7 +1257,7 @@ function toggleElevated(g) {
 
 function difficultyMenu(g) {
   const choices = [...DIFFICULTIES, ['', 'Not rated']];
-  openModal(`How hard is ${g.name}?`, 'Your own rating. Use it to filter the Library.', choices.map(([k, label]) => ({
+  openModal(`How hard is ${g.name}?`, 'Your own rating. Use it to filter Game Management.', choices.map(([k, label]) => ({
     label, sub: (g.difficulty || '') === k ? '●' : '',
     action: async () => {
       g.difficulty = k || null;
@@ -1057,7 +1387,7 @@ async function storesMenu(back, focusId) {
   S.modal.index = Math.max(0, items.findIndex(it => it.id === focusId));
   renderModal();
 }
-// Folders of game installers: their games are listed on the Game Management page under Installers.
+// Folders of game installers: their games are listed on the Install Game page under Installers.
 async function installerFolders(back, focusPath) {
   const folders = await api.get_installer_folders();
   const self = path => () => installerFolders(back, path);
@@ -1065,7 +1395,7 @@ async function installerFolders(back, focusPath) {
     label: f.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || f.path,
     detail: (f.found ? `${f.count} installer${f.count === 1 ? '' : 's'}` : "Can't find this folder (is the drive connected?)") + ` · ${f.path}`,
     sub: 'Remove',
-    action: () => openModal('Remove this folder?', `Installers in ${f.path} stop showing on the Game Management page. Nothing is deleted.`, [
+    action: () => openModal('Remove this folder?', `Installers in ${f.path} stop showing on the Install Game page. Nothing is deleted.`, [
       { label: 'Remove', action: async () => { await api.remove_installer_folder(f.path); S.own.state = 'idle'; toast('Folder removed'); installerFolders(back); } },
       { label: 'Cancel', action: self(f.path) },
     ], { back: self(f.path) }),
@@ -1075,11 +1405,11 @@ async function installerFolders(back, focusPath) {
       const f = await api.add_installer_folder();
       if (!f) return installerFolders(back);
       S.own.state = 'idle';
-      toast(`${f.count} installer${f.count === 1 ? '' : 's'} found. They're on the Game Management page.`);
+      toast(`${f.count} installer${f.count === 1 ? '' : 's'} found. They're on the Install Game page.`);
       installerFolders(back, f.path);
     } });
   openModal('Game installers',
-    "Folders where you keep installers for games that don't come from a store (GOG offline installers, discs, other downloads). Games not yet installed are listed on the Game Management page, where A runs the installer.",
+    "Folders where you keep installers for games that don't come from a store (GOG offline installers, discs, other downloads). Games not yet installed are listed on the Install Game page, where A runs the installer.",
     items, { wide: true, back });
   S.modal.index = Math.max(0, folders.findIndex(f => f.path === focusPath));
   renderModal();
@@ -1091,7 +1421,7 @@ function storeMenu(st, back) {
     return;
   }
   const text = st.scanned
-    ? `Games you install with ${st.name} show up on their own.` + (st.owned ? " Games you own but haven't installed are listed on the Game Management page." : '')
+    ? `Games you install with ${st.name} show up on their own.` + (st.owned ? " Games you own but haven't installed are listed on the Install Game page." : '')
     : `${st.name} doesn't share its list of games, so the launcher finds them by searching this PC's game folders.`;
   const items = [
     { label: 'Show its games', detail: 'Off hides them everywhere in the launcher. Nothing is uninstalled.',
@@ -1100,7 +1430,7 @@ function storeMenu(st, back) {
         item.sub = onOff(st.on);
         Sfx.play('select');
         await api.set_store(st.id, st.on);
-        S.own.state = 'idle';  // the Game Management list changes too
+        S.own.state = 'idle';  // the Install Game list changes too
         await loadLibrary();
         toast(st.on ? `${st.name} games are back` : `${st.name} games are hidden`);
       } },
@@ -1139,6 +1469,28 @@ function gamesMenu(back) {
     { label: 'Show hidden games', detail: 'Bring back every game you hid', action: async () => { await api.unhide_all(); loadLibrary(); toast('Hidden games are back'); } },
   ], { wide: true, back });
 }
+// SteamGridDB fills in the logos, box art and backgrounds no store provides, with the user's own free key.
+async function sgdbMenu(back) {
+  const st = await api.sgdb_status();
+  const self = () => sgdbMenu(back);
+  const key = { input: true, label: 'SteamGridDB API key', value: '', placeholder: st.has_key ? 'Saved. Paste a new key to replace it' : 'Paste your key here' };
+  const items = [
+    key,
+    { label: 'Save key', action: async () => {
+      if (!key.value.trim()) { toast('Paste a key first'); self(); return; }
+      toast('Checking the key with SteamGridDB…');
+      const r = await api.set_sgdb_key(key.value);
+      if (!r.ok) { Sfx.play('error'); openModal('Key not saved', r.error, [{ label: 'Back', action: self }], { back: self }); return; }
+      toast(r.looking ? `Key saved. Looking up art for ${r.looking} game${r.looking === 1 ? '' : 's'}…` : 'Key saved');
+      self();
+    } },
+    { label: 'Get a key', detail: 'Opens steamgriddb.com in your browser: sign in, then Preferences > API', action: () => api.open_sgdb() },
+  ];
+  if (st.has_key) items.push({ label: 'Remove key', action: async () => { await api.set_sgdb_key(''); toast('Key removed'); self(); } });
+  openModal('Artwork from SteamGridDB', 'SteamGridDB is a community art site with logos, box art and backgrounds for nearly every game. ' +
+    (st.has_key ? 'Your key is saved: games missing art get it from there.' : 'With a free API key from your account there, the launcher fills in whatever the stores don\'t provide. The key stays on this PC.'),
+    items, { back, wide: true });
+}
 function audioMenu(back) {
   const cap = s => s[0].toUpperCase() + s.slice(1);
   openModal('Audio', '', [
@@ -1165,6 +1517,16 @@ function powerMenu(back) {
 async function displayMenu(back) {
   const displays = await api.list_displays();
   if (!displays.length) { toast('No displays found'); return; }
+  const main = {
+    label: 'Always open on the main display', detail: 'The one set as main in Windows display settings',
+    sub: onOff(S.settings.display_main), keepOpen: true,
+    action: item => { toggleSetting('display_main')(item); refreshText(); },
+  };
+  const refreshText = () => {
+    $('#modal-text').textContent = S.settings.display_main
+      ? 'Choose where the launcher appears now. It always opens on the main display.'
+      : 'Choose where the launcher appears. It will open there next time too.';
+  };
   const items = displays.map((d, i) => ({
     label: d.name + (d.primary ? ' (main)' : ''),
     sub: (d.current ? '● ' : '') + `${d.width}×${d.height}`,
@@ -1175,7 +1537,9 @@ async function displayMenu(back) {
       if (!ok) { Sfx.play('error'); toast(`Couldn't move to ${d.name}`); }
     },
   }));
-  openModal('Display', 'Choose where the launcher appears. It will open there next time too.', items, { back });
+  items.push({ ...main, sep: true });
+  openModal('Display', '', items, { back });
+  refreshText();
   S.modal.index = Math.max(0, displays.findIndex(d => d.current));
   renderModal();
 }
@@ -1301,16 +1665,19 @@ Input.on(action => {
     } else if (action === 'a') modalSelect();
     else if (action === 'b' && S.modal.back) { Sfx.play('back'); const back = S.modal.back; closeModal(); back(); }
     else if (action === 'b' || action === 'menu') { Sfx.play('back'); closeModal(); }
+    else if (action === 'view' && S.modal.friends) { Sfx.play('back'); closeModal(); }  // the same button closes it
     return;
   }
   if (action === 'menu') return mainMenu();
+  if (action === 'view') return openProfile();
   if (action === 'lb' || action === 'rb') {
     const order = ['home', 'library', 'manage'];
-    const next = order[order.indexOf(S.view) + (action === 'rb' ? 1 : -1)];
+    const next = order[order.indexOf(S.view === 'details' ? 'library' : S.view) + (action === 'rb' ? 1 : -1)];
     if (next) { Sfx.play('tab'); setView(next); }
     return;
   }
   if (S.view === 'manage') return manageInput(action);
+  if (S.view === 'details') return detailsInput(action);
   if (!S.games.length) return;
 
   if (S.view === 'home') {
@@ -1381,10 +1748,13 @@ function paintMe() {
   el.dataset.state = me ? me.state : 'online';
 }
 setInterval(() => { if (!document.hidden) refreshSteam(); }, 60000);
-$('#me').addEventListener('click', () => {
+// The profile, top right: click it, or press View (Share/Create on PlayStation, − on Switch pads, P on a keyboard).
+function openProfile() {
+  if ($('#me').hidden) return;  // no Steam account on this PC
   if (S.modal && S.modal.friends && $('#modal').classList.contains('popdown')) { Sfx.play('back'); closeModal(); return; }
   friendsMenu(null, true);
-});
+}
+$('#me').addEventListener('click', openProfile);
 
 // From the menu (back given) the list opens as a dialog; from the profile in the top right, as a
 // drop-down under it, showing what's known straight away and refreshing in the background.
@@ -1507,7 +1877,12 @@ async function loadLibrary(rescan) {
   $('#empty').hidden = S.games.length > 0;
   renderHome();
   if (S.view === 'library') renderLibrary(true);
-  if (rescan) toast(`Library refreshed: ${S.games.length} games`);
+  if (S.view === 'details' && S.det.game) {  // the game's page shows the refreshed game, or goes back if it's gone
+    const fresh = S.byId[S.det.game.id];
+    if (!fresh) setView('library');
+    else if (fresh !== S.det.game) { S.det.game = fresh; S.det.info = null; renderDetails(); }
+  }
+  if (rescan) toast(`Games refreshed: ${S.games.length} games`);
 }
 
 // Boot screen of the active theme: ~3s, skippable with any button.

@@ -14,7 +14,7 @@ from . import artwork
 
 PATH = os.path.join(artwork.ROOT, 'ui', 'cache', 'meta.json')
 RETRY_AFTER = 7 * 24 * 3600
-_lock = threading.Lock()  # the library and the Game Management page can both be fetching
+_lock = threading.Lock()  # the library and the Install Game page can both be fetching
 
 # Steam category ids worth surfacing on a TV
 CAT_LABELS = {

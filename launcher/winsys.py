@@ -132,13 +132,14 @@ class GameSession:
     """
     current = None
 
-    def __init__(self, install_dir, on_started, on_exited, step_aside, launched_at=None, start_timeout=300):
+    def __init__(self, install_dir, on_started, on_exited, step_aside, launched_at=None, start_timeout=300, on_status=None):
         if GameSession.current:
             GameSession.current.cancel()
         GameSession.current = self
         self.t0 = (launched_at or time.time()) - 1
         self.install_dir = install_dir if install_dir and os.path.isdir(install_dir) and len(os.path.normpath(install_dir)) >= 6 else None
         self.on_started, self.on_exited, self.step_aside = on_started, on_exited, step_aside
+        self.on_status = on_status or (lambda state: None)  # 'window' / 'process' / 'gone', as it changes
         self.start_timeout = start_timeout
         self.cancelled = False
         self.procs = {}  # pid -> (creation time, is_launcher)
@@ -217,7 +218,7 @@ class GameSession:
             return
         started = last_window = time.time()
         log.info('game window up after %.1fs; tracking %s', started - self.t0, self._describe())
-        self.step_aside()
+        self.step_aside(best[0])
         time.sleep(0.4)
         _focus(best[0])
         self.on_started()
@@ -237,6 +238,7 @@ class GameSession:
             if status != getattr(self, '_last_status', None):
                 log.info('status: %s (tracking %s)', status, self._describe())
                 self._last_status = status
+                self.on_status(status)
         if self.cancelled:
             log.info('session replaced by a new launch')
             return
@@ -256,8 +258,25 @@ def bring_to_front(title):
     if not hwnd:
         return
     # Windows only lets the foreground process steal focus; a synthetic Alt tap satisfies that rule.
-    _focus(hwnd)
-    user32.ShowWindow(hwnd, 9)  # SW_RESTORE, also when it wasn't minimised
+    _focus(hwnd)  # restores it too, but only if minimised: restoring a full-screen window would shrink it
+
+
+def is_minimized(title):
+    hwnd = user32.FindWindowW(None, title)
+    return bool(hwnd and user32.IsIconic(hwnd))
+
+
+def place_behind(title, other):
+    """Put our window directly under another one in the z-order, without activating it, so it's what
+    shows when that window closes. False if either window is gone."""
+    hwnd = user32.FindWindowW(None, title)
+    if not hwnd or not other or not user32.IsWindow(other) or hwnd == other:
+        return False
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+    SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x1, 0x2, 0x10
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    return bool(user32.SetWindowPos(hwnd, other, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE))
 
 
 def set_app_id(app_id):

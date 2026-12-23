@@ -33,7 +33,7 @@ def main():
         elevate.run(gid)
     else:
         winsys.launch(spec['launch'])
-    session = winsys.GameSession(spec.get('install_dir'), lambda: None, lambda secs: None, lambda: None, t0)
+    session = winsys.GameSession(spec.get('install_dir'), lambda: None, lambda secs: None, lambda hwnd: None, t0)
     while winsys.GameSession.current is session:
         time.sleep(2)
 
