@@ -96,7 +96,9 @@ window.launcherEvent = (type, data) => {
     // the launch screen sits behind the game while it runs, so it's what shows the moment the game closes
     if (S.launching && S.launching.id === data.id) {
       const g = S.byId[data.id];
-      $('#launch-status').textContent = data.status === 'window' ? 'Playing' : `Welcome back${g ? ` from ${g.name}` : ''}`;
+      $('#launch-status').textContent = data.status === 'window' ? 'Playing'
+        : data.status === 'store' ? 'Continue in the store app: it may need you to sign in or update'
+        : `Welcome back${g ? ` from ${g.name}` : ''}`;
     }
   } else if (type === 'game-exited') {
     setTimeout(() => refreshSteam(true), 3000);
@@ -553,7 +555,8 @@ function paintDetailsPanel() {
   if (!g) { el.innerHTML = ''; return; }
   if (!info) { el.innerHTML = '<div class="det-card loading">Looking at the install…</div>'; return; }
   const cell = (label, value, cls = '') => `<div class="det-cell ${cls}"><dt>${label}</dt><dd>${value}</dd></div>`;
-  const launchWith = info.launch_type === 'cmd'
+  const launchWith = /Battle\.net\.exe" --exec="launch /.test(info.launch) ? 'Battle.net, straight into the game'
+    : info.launch_type === 'cmd'
     ? esc((info.launch.match(/^"([^"]+)"/) || [null, info.launch])[1].split('\\').pop())
     : esc(info.launch.replace(/^(\w[\w.+-]*):\/*/, '$1: ').slice(0, 60));
   const extras = [g.elevated && 'Always runs as admin', g.steam_share && 'Shown in Steam when played'].filter(Boolean);

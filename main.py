@@ -12,7 +12,8 @@ import time
 
 import webview
 
-from launcher import artwork, discover, drives, elevate, installers, metadata, monitors, mover, owned, scanners, steamlink, stores, uninstall, winsys
+from launcher import (artwork, discover, drives, elevate, installers, metadata, monitors, mover, owned, scanners, steamlink,
+                      storelaunch, stores, uninstall, winsys)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -169,7 +170,10 @@ class Api:
             winsys.bring_to_front(TITLE)
             self._emit('game-exited', {'id': gid, 'game': self._public(g)})
 
-        winsys.GameSession(g.get('install_dir'), started, exited, step_aside, launched_at, on_status=status)
+        # Store apps (Battle.net, Rockstar, EA, Ubisoft) that pop up while they start the game stay
+        # minimised behind the launch screen for a while; then they're shown, in case one needs the user.
+        winsys.GameSession(g.get('install_dir'), started, exited, step_aside, launched_at, on_status=status,
+                           hide_stores=25, on_hid=lambda: winsys.bring_to_front(TITLE))
         return {'ok': True}
 
     # ------------------------------------------------------------ launch options (extra command-line parameters)
@@ -189,6 +193,11 @@ class Api:
         spec, args = g['launch'], (self._gstate(g['id']).get('launch_args') or '').strip()
         if args and spec.get('type') == 'cmd':
             return {**spec, 'target': spec['target'].rstrip() + ' ' + args}
+        if not args and not self._gstate(g['id']).get('elevated'):
+            # a Blizzard game: have Battle.net press Play itself instead of stopping on its page
+            bnet = storelaunch.battlenet_spec(g) if g.get('source') in ('battlenet', 'custom') else None
+            if bnet:
+                return bnet
         return spec
 
     def _steam_applaunch(self, g, args):
@@ -699,7 +708,7 @@ class Api:
             return None
         folder = g.get('install_dir')
         exists = bool(folder and os.path.isdir(folder))
-        spec = g.get('launch') or {}
+        spec = self._launch_spec(g)
         store = stores.store_of(g)
         ref = gid.split(':', 1)[1] if ':' in gid else gid
         store_ref = {'steam': f'App {ref}', 'epic': f'App {ref}', 'gog': f'Product {ref}', 'xbox': ref}.get(g['source'])

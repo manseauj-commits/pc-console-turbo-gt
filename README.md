@@ -13,7 +13,7 @@ A full-screen, controller-first launcher for PC games, built to feel like a cons
 - **Install Game**: games you own but haven't installed, and installers in your own folders (see below).
 - **Difficulty**: no store publishes a difficulty, so you rate each game yourself (X → Difficulty: Easy, Normal, Hard or Brutal). Games that Steam lists with adjustable difficulty can be filtered too.
 - **Display switching**: Menu → Display lists your monitors and TVs by name and moves the launcher to the one you pick. It opens there next time too, or on the default display if that one is off. Turn on **Always open on the main display** in the same menu to have it start on the display set as main in Windows every time, whichever one you last moved it to.
-- Gets out of the way when a game opens: it hands the game focus and waits right behind it, still showing the game's launch screen, so closing the game lands you on that screen ("Welcome back") rather than the desktop. Once the game has really closed, the launcher comes back on its own. This works for every kind of game, including Store, Battle.net and shortcut games. If a game starts through a store launcher (such as Battle.net), the launcher waits behind it while you press Play there. It also tracks last-played time and playtime.
+- Gets out of the way when a game opens: it hands the game focus and waits right behind it, still showing the game's launch screen, so closing the game lands you on that screen ("Welcome back") rather than the desktop. Once the game has really closed, the launcher comes back on its own. This works for every kind of game, including Store, Battle.net and shortcut games. Store apps that pop up while a game starts (Battle.net, Rockstar) are kept out of sight; see [Store launchers](#store-launchers-battlenet-rockstar-ea-ubisoft). It also tracks last-played time and playtime.
 - Has a power menu for exit to desktop, sleep, restart and shut down.
 - Light on resources: Python plus Windows' built-in WebView2, with no bundled browser.
 
@@ -167,6 +167,14 @@ Some games have no logo or art in any store yet: brand-new releases, and Battle.
 
 When you come back, the library refreshes. A game you added by hand whose folder is gone is offered for removal from the launcher.
 
+## Store launchers (Battle.net, Rockstar, EA, Ubisoft)
+
+Some games won't run without their store's app. The launcher keeps those apps out of the way:
+
+- **Blizzard games** start through Battle.net's own launch command (`Battle.net.exe --exec="launch <code>"`), which presses Play for you instead of stopping on the game's page. Battle.net still opens, because it signs the game in. The launcher finds which game a folder holds from Battle.net's list of installed games. This covers Diablo IV, II Resurrected and III, StarCraft I and II, Warcraft III, World of Warcraft, Overwatch, Hearthstone, Heroes of the Storm and Diablo Immortal. A game with your own launch options or set to always run as admin starts from its exe as before.
+- **Rockstar games** can't skip the Rockstar Games Launcher, which signs them in, but starting the game's exe makes it launch the game by itself.
+- While a game starts, the windows of Battle.net, the Rockstar Games Launcher, the EA app and Ubisoft Connect are kept minimised behind the launch screen for 25 seconds. If no game has appeared by then, the store's window comes back to the front, since it may be waiting for you to sign in or install an update. In Battle.net's settings, **When I launch a game: Exit Battle.net completely** (or minimise to tray) keeps it away once the game runs.
+
 ## Games that ask for admin rights
 
 Some games show Windows' "Do you want to allow this app to make changes?" prompt every time they start. Windows doesn't let any program answer that prompt for you. Instead, press X on the game and turn on **Always allow admin rights**. Windows asks one last time; approve it with a mouse or Alt+Y. From then on the launcher starts that game through a Windows scheduled task set to run with full rights, so the prompt doesn't appear. The tasks are in Task Scheduler under **PC Console Turbo GT**, one per game, and they never run on their own. Turning the option off deletes the task.
@@ -202,6 +210,7 @@ launcher/steamlink.py the Steam account: friends, Web API, Steam shortcuts
 steamrun.py           started by Steam to run a shared non-Steam game
 launcher/uninstall.py  uninstalling games through their store or their own uninstaller
 launcher/stores.py    which store apps are installed, opening them
+launcher/storelaunch.py starting Blizzard games through Battle.net's auto-launch
 launcher/artwork.py   art lookup, download and cache
 launcher/metadata.py  descriptions, genres, scores, features
 launcher/monitors.py  display list with real monitor names

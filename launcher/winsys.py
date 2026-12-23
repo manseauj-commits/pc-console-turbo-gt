@@ -86,6 +86,31 @@ def _process_info(pid):
         kernel32.CloseHandle(h)
 
 
+# Store apps whose window pops up while they start a game: kept minimised behind the launch screen
+# for a while (see GameSession), since they start the game on their own.
+STORE_WINDOW_EXES = {'battle.net.exe', 'eadesktop.exe', 'upc.exe', 'ubisoftconnect.exe',
+                     'launcherpatcher.exe', 'socialclubhelper.exe'}
+
+
+def _is_store_window_exe(path):
+    name = os.path.basename(path).lower()
+    if name in STORE_WINDOW_EXES:
+        return True
+    return name == 'launcher.exe' and 'rockstar games' in path.lower()  # Rockstar's is plainly named
+
+
+def store_windows():
+    """Visible, not minimised windows of store apps: [(hwnd, exe name)]."""
+    out = []
+    for hwnd, pid in _app_windows():
+        if user32.IsIconic(hwnd):
+            continue
+        info = _process_info(pid)
+        if info and _is_store_window_exe(info[0]):
+            out.append((hwnd, os.path.basename(info[0])))
+    return out
+
+
 def _app_windows():
     """Visible, reasonably large (or minimised) top-level windows: [(hwnd, pid)]."""
     found = []
@@ -132,14 +157,18 @@ class GameSession:
     """
     current = None
 
-    def __init__(self, install_dir, on_started, on_exited, step_aside, launched_at=None, start_timeout=300, on_status=None):
+    def __init__(self, install_dir, on_started, on_exited, step_aside, launched_at=None, start_timeout=300, on_status=None,
+                 hide_stores=0, on_hid=None):
         if GameSession.current:
             GameSession.current.cancel()
         GameSession.current = self
         self.t0 = (launched_at or time.time()) - 1
         self.install_dir = install_dir if install_dir and os.path.isdir(install_dir) and len(os.path.normpath(install_dir)) >= 6 else None
         self.on_started, self.on_exited, self.step_aside = on_started, on_exited, step_aside
-        self.on_status = on_status or (lambda state: None)  # 'window' / 'process' / 'gone', as it changes
+        self.on_status = on_status or (lambda state: None)  # 'window' / 'process' / 'gone' / 'store', as it changes
+        # For this many seconds, store app windows that pop up while the game starts are minimised;
+        # after that they're shown again, as one may be waiting for the user (a sign-in, an update).
+        self.hide_stores, self.on_hid, self.hidden = hide_stores, on_hid or (lambda: None), []
         self.start_timeout = start_timeout
         self.cancelled = False
         self.procs = {}  # pid -> (creation time, is_launcher)
@@ -195,6 +224,27 @@ class GameSession:
             lingering = True
         return 'process' if lingering else 'gone'
 
+    def _hide_store_windows(self):
+        found = store_windows()
+        for hwnd, name in found:
+            user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE: the window under it (the launch screen) takes over
+            if hwnd not in [h for h, _ in self.hidden]:
+                self.hidden.append((hwnd, name))
+                log.info('kept %s minimised while the game starts', name)
+        if found:
+            self.on_hid()
+
+    def _show_store_windows(self):
+        """No game yet: the store may be waiting for the user, so bring back what was minimised."""
+        log.info('no game window yet; showing %s again', ', '.join(n for _, n in self.hidden))
+        shown = [h for h, _ in self.hidden if user32.IsWindow(h)]
+        self.hidden = []
+        for h in shown:
+            user32.ShowWindow(h, 9)
+        if shown:
+            _focus(shown[-1])
+            self.on_status('store')
+
     def _run(self):
         try:
             self._follow()
@@ -206,14 +256,22 @@ class GameSession:
 
     def _follow(self):
         deadline = time.time() + self.start_timeout
+        hide_until = time.time() + self.hide_stores
         best = None
         while not self.cancelled and not best:
             best = self._scan()
+            hiding = time.time() < hide_until
+            if hiding:
+                self._hide_store_windows()
+                if best and best[1]:
+                    best = None  # only a store app's window so far: keep waiting for the game's
+            elif self.hidden:
+                self._show_store_windows()
             if not best:
                 if time.time() > deadline:
                     log.info('no game window appeared within %ss; giving up', self.start_timeout)
                     return
-                time.sleep(1)
+                time.sleep(0.5 if hiding else 1)
         if self.cancelled:
             return
         started = last_window = time.time()
