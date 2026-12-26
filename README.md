@@ -13,7 +13,7 @@ A full-screen, controller-first launcher for PC games, built to feel like a cons
 - **Install Game**: games you own but haven't installed, and installers in your own folders (see below).
 - **Difficulty**: no store publishes a difficulty, so you rate each game yourself (X → Difficulty: Easy, Normal, Hard or Brutal). Games that Steam lists with adjustable difficulty can be filtered too.
 - **Display switching**: Menu → Display lists your monitors and TVs by name and moves the launcher to the one you pick. It opens there next time too, or on the default display if that one is off. Turn on **Always open on the main display** in the same menu to have it start on the display set as main in Windows every time, whichever one you last moved it to.
-- Gets out of the way when a game opens: it hands the game focus and waits right behind it, still showing the game's launch screen, so closing the game lands you on that screen ("Welcome back") rather than the desktop. Once the game has really closed, the launcher comes back on its own. This works for every kind of game, including Store, Battle.net and shortcut games. Store apps that pop up while a game starts (Battle.net, Rockstar) are kept out of sight; see [Store launchers](#store-launchers-battlenet-rockstar-ea-ubisoft). It also tracks last-played time and playtime.
+- Covers Windows from Play to the way back: the launch screen stays above everything (store launchers, the taskbar) until the game's own window fills the screen, waits right behind the game while it runs, and covers the screen again the moment the game closes ("Returning home"). A small window, such as a loading splash, stays covered for up to 5 seconds. If you come back to the launcher during a game, that screen offers **Back to the game** (A) and **Go to the launcher** (B). Switching to another app yourself always works: the launcher lets go. This works for every kind of game, including Store, Battle.net and shortcut games. It also tracks last-played time and playtime.
 - Has a power menu for exit to desktop, sleep, restart and shut down.
 - Light on resources: Python plus Windows' built-in WebView2, with no bundled browser.
 
@@ -173,7 +173,17 @@ Some games won't run without their store's app. The launcher keeps those apps ou
 
 - **Blizzard games** start through Battle.net's own launch command (`Battle.net.exe --exec="launch <code>"`), which presses Play for you instead of stopping on the game's page. Battle.net still opens, because it signs the game in. The launcher finds which game a folder holds from Battle.net's list of installed games. This covers Diablo IV, II Resurrected and III, StarCraft I and II, Warcraft III, World of Warcraft, Overwatch, Hearthstone, Heroes of the Storm and Diablo Immortal. A game with your own launch options or set to always run as admin starts from its exe as before.
 - **Rockstar games** can't skip the Rockstar Games Launcher, which signs them in, but starting the game's exe makes it launch the game by itself.
-- While a game starts, the windows of Battle.net, the Rockstar Games Launcher, the EA app and Ubisoft Connect are kept minimised behind the launch screen for 25 seconds. If no game has appeared by then, the store's window comes back to the front, since it may be waiting for you to sign in or install an update. In Battle.net's settings, **When I launch a game: Exit Battle.net completely** (or minimise to tray) keeps it away once the game runs.
+- While a game starts, store windows (Steam, Epic, GOG, Battle.net, Rockstar, EA, Ubisoft, Xbox) stay behind the launch screen. If no game has appeared after 25 seconds (up to a minute if the game is visibly loading) and a store window has opened, it's brought to the front, since it may be waiting for you to sign in or install an update; once it closes, the launch screen returns. Store windows that reopen after the game are kept behind for 20 seconds too. In Battle.net's settings, **When I launch a game: Exit Battle.net completely** (or minimise to tray) keeps it away once the game runs.
+
+## TV setup (Setup Switcher)
+
+Setup Switcher is a separate tool that isn't part of this repo. If it's in a `setup-switcher` folder next to this one, the launcher uses its display and audio profiles:
+
+- **When the launcher opens** and the TV profile isn't on, it offers to switch to it first, on a plain screen. If you say yes, it waits for the switch, moves to the new main display, and only then plays the boot screen and shows your games.
+- **Exit to desktop** offers to switch back to the desk profile on the way out. The switch carries on after the launcher has closed.
+- **Menu > TV setup** shows which profile is on, switches to any profile, turns either offer on or off, and sets which profile is the TV one and which is the desk one. They're guessed from the names at first (TV and NoTV).
+
+The launcher talks to Setup Switcher through its `cli.py` (`status` and `apply <name>`), run with the Python on your PATH, which has its libraries. Setup Switcher's tray app doesn't need to be running.
 
 ## Games that ask for admin rights
 
@@ -211,6 +221,7 @@ steamrun.py           started by Steam to run a shared non-Steam game
 launcher/uninstall.py  uninstalling games through their store or their own uninstaller
 launcher/stores.py    which store apps are installed, opening them
 launcher/storelaunch.py starting Blizzard games through Battle.net's auto-launch
+launcher/switcher.py  Setup Switcher's TV / desk profiles
 launcher/artwork.py   art lookup, download and cache
 launcher/metadata.py  descriptions, genres, scores, features
 launcher/monitors.py  display list with real monitor names

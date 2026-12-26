@@ -46,7 +46,7 @@ const DemoApi = {
   async get_owned() { return { ok: true, games: ['Cloud Harbor', 'Glass Moon', 'Rust Orchard'].map((n, i) => ({ id: 'own:' + i, name: n, portrait: null, wide: null, stores: [{ source: ['steam', 'epic', 'gog'][i], install: '' }] })) }; },
   async install_owned() { return true; },
   async get_stores() { return [{ id: 'steam', name: 'Steam', installed: true, on: true, scanned: true, owned: true, games: 6 }, { id: 'battlenet', name: 'Battle.net', installed: true, on: true, scanned: false, owned: false, games: 0 }, { id: 'ea', name: 'EA app', installed: false, on: true, scanned: false, owned: false, games: 0 }]; },
-  async set_store() { return true; }, async open_store() { return true; }, async set_launch_args(id, t) { return { ok: true, args: t.trim() }; },
+  async set_store() { return true; }, async switcher_info() { return { available: false }; }, async open_store() { return true; }, async set_launch_args(id, t) { return { ok: true, args: t.trim() }; },
   async get_drives() { return [{ letter: 'C', label: 'System', kind: 'nvme', total: 1e12, free: 1.9e11 }, { letter: 'E', label: 'Games', kind: 'hdd', total: 4e12, free: 2.9e12 }]; }, async get_installer_folders() { return []; }, async uninstall_info() { return null; }, async uninstall_game() { return true; }, async is_installed() { return true; }, async open_settings_apps() { return true; }, async add_installer_folder() { return null; }, async remove_installer_folder() { return true; },
 };
 
@@ -88,27 +88,31 @@ window.launcherEvent = (type, data) => {
     if (row) paintOwnRow(row, g);
   } else if (type === 'game-started') {
     setTimeout(() => refreshSteam(true), 20000);  // Steam takes a few seconds to report it
-    if (S.launching && S.launching.id === data.id) {
-      $('#launching').classList.add('running');
-      $('#launch-status').textContent = 'Playing';
-    }
+    if (S.launching && S.launching.id === data.id) launchState('playing');
   } else if (type === 'game-status') {
-    // the launch screen sits behind the game while it runs, so it's what shows the moment the game closes
-    if (S.launching && S.launching.id === data.id) {
-      const g = S.byId[data.id];
-      $('#launch-status').textContent = data.status === 'window' ? 'Playing'
-        : data.status === 'store' ? 'Continue in the store app: it may need you to sign in or update'
-        : `Welcome back${g ? ` from ${g.name}` : ''}`;
-    }
+    if (S.launching && S.launching.id === data.id) launchState(data.status);
+  } else if (type === 'game-failed') {
+    const g = S.byId[data.id];
+    if (S.launching && S.launching.id === data.id) hideLaunching();
+    toast(`${g ? g.name : 'The game'} didn't open`);
+  } else if (type === 'switcher-done') {
+    if (S.onSwitched) S.onSwitched(data);  // starting up: the launcher is waiting for it
+    else switchResult(data);
   } else if (type === 'game-exited') {
     setTimeout(() => refreshSteam(true), 3000);
     Object.assign(S.byId[data.id] || {}, data.game);
-    hideLaunching();
     const g = S.byId[data.id];
-    if (g) {
-      const session = data.game.playtime - (g._ptBefore || 0);
+    const done = () => {
+      hideLaunching(true);
+      const session = g ? data.game.playtime - (g._ptBefore || 0) : 0;
       if (session > 60) toast(`${g.name}: played ${fmtDuration(session)}`);
-    }
+    };
+    if (S.launching && S.launching.id === data.id) {
+      // long enough to read, however quickly the game went away; Home is drawn underneath meanwhile
+      const current = S.launching;
+      if (current.state !== 'returning') launchState('returning');
+      setTimeout(() => { if (S.launching === current) done(); }, Math.max(0, current.since + 1500 - Date.now()));
+    } else if (!S.launching) done();
     S.home.index = 0;
     renderHome();
     if (S.view === 'library') renderLibrary(true);
@@ -172,6 +176,7 @@ function renderHints() {
     else list = [['a', S.view === 'library' ? 'Details' : 'Play'], ['x', 'Options'], ['y', g.favorite ? 'Unfavorite' : 'Favorite'], ['menu', 'Menu']];
     if (S.view === 'library') list.splice(1, 0, ['b', 'Home']);
   }
+  renderLaunchHints();
   $('#hints').innerHTML = list.map(([a, t]) => `<span class="hint">${glyph(a)}${t}</span>`).join('');
   document.querySelectorAll('.bumper, .trig').forEach(el => { el.innerHTML = glyph(el.dataset.act); });
 }
@@ -1070,7 +1075,7 @@ function showLaunching(g) {
   S.launching = { id: g.id, at: Date.now() };
   const art = g.art || {};
   const el = $('#launching');
-  el.classList.remove('running');
+  el.classList.remove('leaving');
   el.querySelector('.launch-bg').style.backgroundImage = art.hero || art.header || art.portrait ? `url("${art.hero || art.header || art.portrait}")` : '';
   const brand = $('#launch-brand');
   el.classList.remove('dark-logo');
@@ -1080,8 +1085,30 @@ function showLaunching(g) {
     const check = () => el.classList.toggle('dark-logo', logoIsDark(img));  // light glow under logo and text
     if (img.complete && img.naturalWidth) check(); else img.onload = check;
   }
-  $('#launch-status').textContent = `Starting ${g.name}`;
+  launchState('starting');
   el.hidden = false;
+}
+// The launch screen stays up from Play until the launcher is back: over everything while the game
+// starts, behind the game while it runs, and over everything again from the moment it closes.
+function launchState(state) {
+  S.launching.state = state;
+  S.launching.since = Date.now();
+  const g = S.byId[S.launching.id], name = g ? g.name : 'The game';
+  $('#launching').dataset.state = state;
+  $('#launch-status').textContent = {
+    starting: `Starting ${name}`,
+    store: 'Continue in the store app: it may need you to sign in or update',
+    playing: `${name} is running`,
+    returning: 'Returning home',
+  }[state];
+  renderLaunchHints();
+}
+// only seen when the user comes back here with the game (or the store app) still open
+function renderLaunchHints() {
+  const state = S.launching && S.launching.state;
+  const list = state === 'playing' ? [['a', 'Back to the game'], ['b', 'Go to the launcher']]
+    : state === 'store' ? [['a', 'Open the store app'], ['b', 'Go to the launcher']] : [];
+  $('#launch-hints').innerHTML = list.map(([a, t]) => `<span class="hint">${glyph(a)}${t}</span>`).join('');
 }
 // Is a logo hard to read on dark art? Judged by its outline (where it meets the background) and how
 // much of it is bright: Assetto Corsa (outline 95% dark, 0% bright), Portal (63%, 32%) and Forza Horizon 6
@@ -1109,15 +1136,15 @@ function logoIsDark(img) {
     return n > 0 && edge > 0 && darkEdge / edge >= 0.6 && bright / n < 0.45;
   } catch (e) { return false; }  // art from another site can't be read: leave it as it is
 }
-function hideLaunching() {
+function hideLaunching(fade) {
+  const el = $('#launching');
   S.launching = null;
-  $('#launching').hidden = true;
+  if (fade && !el.hidden) {
+    el.classList.add('leaving');
+    setTimeout(() => { if (!S.launching) el.hidden = true; }, 450);
+  } else el.hidden = true;
   if (S.settings.music) Music.start();
 }
-// When the user comes back to the launcher (game closed or alt-tabbed), clear the splash.
-window.addEventListener('focus', () => {
-  if (S.launching && Date.now() - S.launching.at > 4000) hideLaunching();
-});
 
 async function toggleFavorite(g) {
   g.favorite = !g.favorite;
@@ -1349,7 +1376,7 @@ function toggleSetting(key, apply) {
   };
 }
 // Main menu: a few sections, each opening its own page. B steps back to the menu, Menu closes it all.
-const MAIN = ['games', 'stores', 'theme', 'display', 'audio', 'exit', 'power'];
+const MAIN = ['games', 'stores', 'theme', 'display', 'audio', 'tv', 'exit', 'power'];
 function mainMenu(from) {
   const back = id => () => mainMenu(id);
   const theme = (Themes.LIST.find(t => t.id === Themes.current) || {}).name;
@@ -1359,7 +1386,8 @@ function mainMenu(from) {
     { label: 'Theme', detail: 'Look, music and boot screen', sub: theme + '  ›', action: () => themeMenu(back('theme')) },
     { label: 'Display', detail: 'Which screen the launcher uses', sub: '›', action: () => displayMenu(back('display')) },
     { label: 'Audio', detail: 'Music and sound effects', sub: '›', action: () => audioMenu(back('audio')) },
-    { label: 'Exit to desktop', sep: true, action: () => api.power('exit') },
+    { label: 'TV setup', detail: 'Switch display profiles with Setup Switcher', sub: '›', action: () => tvMenu(back('tv')) },
+    { label: 'Exit to desktop', sep: true, action: () => exitToDesktop(back('exit')) },
     { label: 'PC power', detail: 'Sleep, restart or shut down', sub: '›', action: () => powerMenu(back('power')) },
   ], { wide: true });
   S.modal.index = Math.max(0, MAIN.indexOf(from));
@@ -1509,6 +1537,77 @@ function audioMenu(back) {
     { label: 'Sound effects', sub: onOff(S.settings.sounds), keepOpen: true, action: toggleSetting('sounds', v => { Sfx.enabled = v; }) },
   ], { back });
 }
+// ================================================================= Setup Switcher (TV / desk profiles)
+// The separate Setup Switcher tool keeps display and audio profiles (TV, NoTV). The launcher offers
+// the TV one when it opens and the desk one when exiting to the desktop, and can switch on request.
+function switchTo(name) {
+  toast(`Switching to ${name}… the screens may go dark for a moment`);
+  Sfx.play('select');
+  api.switcher_apply(name);
+}
+// Asked before the boot screen, on a plain screen. Resolves once the launcher can go on: straight
+// away if there's nothing to ask, else when it's answered and any switch has finished.
+async function offerTvSetup(info) {
+  const sw = await info;
+  if (!sw || !sw.available || sw.error || !sw.ask_start || !sw.tv || sw.current === sw.tv) return;
+  let yes = false;
+  await new Promise(resolve => {
+  openModal(`Switch to ${sw.tv}?`, `Setup Switcher's ${sw.tv} profile isn't on${sw.current ? ` (${sw.current} is)` : ''}. Switch before starting? The screens go dark for a few seconds, then the launcher opens on the main display.`, [
+    { label: `Switch to ${sw.tv}`, primary: true, action: () => { yes = true; } },
+    { label: 'Not now', action: () => {} },
+    { label: "Don't ask when opening", detail: 'You can turn it back on in Menu > TV setup', action: () => api.set_switcher('ask_start', false) },
+  ], { onClose: () => queueMicrotask(resolve) });  // however it's closed; the choice's action runs first
+  });
+  if (!yes) return;
+  $('#curtain-text').textContent = `Switching to ${sw.tv}…`;
+  const res = await new Promise(resolve => {
+    S.onSwitched = resolve;
+    setTimeout(() => resolve({ ok: false, name: sw.tv, warnings: ['Setup Switcher took too long'] }), 110000);  // never stay stuck here
+    api.switcher_apply(sw.tv).then(ok => { if (!ok) resolve({ ok: false, name: sw.tv, warnings: ["Setup Switcher wasn't found"] }); },
+      e => resolve({ ok: false, name: sw.tv, warnings: [String(e)] }));
+  });
+  S.onSwitched = null;
+  $('#curtain-text').textContent = '';
+  return res;
+}
+function switchResult(data) {
+  if (data.ok) { toast(`${data.name} is on`); return; }
+  Sfx.play('error');
+  toast(`${data.name} didn't fully apply${data.warnings && data.warnings.length ? ': ' + data.warnings[data.warnings.length - 1] : ''}`);
+}
+async function exitToDesktop(back) {
+  const sw = await api.switcher_info().catch(() => null);
+  if (!sw || !sw.available || sw.error || !sw.ask_exit || !sw.desk || sw.current === sw.desk) { api.power('exit'); return; }
+  openModal('Exit to desktop', `Switch back to ${sw.desk} as well?`, [
+    { label: `Exit and switch to ${sw.desk}`, primary: true, action: () => api.power('exit', sw.desk) },
+    { label: 'Just exit', action: () => api.power('exit') },
+    { label: 'Cancel', action: () => back && back() },
+  ], { back });
+}
+async function tvMenu(back) {
+  const sw = await api.switcher_info();
+  const self = () => tvMenu(back);
+  if (!sw.available) {
+    openModal('TV setup', "Setup Switcher wasn't found. It's expected in a setup-switcher folder next to this launcher's folder, with its cli.py.", [{ label: 'Back', action: back }], { back });
+    return;
+  }
+  if (sw.error) {
+    openModal('TV setup', `Setup Switcher didn't answer: ${sw.error}`, [{ label: 'Back', action: back }], { back });
+    return;
+  }
+  const pick = (key, title) => () => openModal(title, '', sw.profiles.map(n => ({
+    label: n, sub: n === sw[key] ? '●' : '', action: async () => { await api.set_switcher(key, n); self(); },
+  })), { back: self });
+  const toggle = key => item => { sw[key] = !sw[key]; item.sub = onOff(sw[key]); api.set_switcher(key, sw[key]); Sfx.play('select'); };
+  openModal('TV setup', `Profiles from Setup Switcher. On now: ${sw.current || 'none of them (the layout matches no profile)'}.`, [
+    ...sw.profiles.map(n => ({ label: `Switch to ${n}`, sub: n === sw.current ? 'On now' : '', action: () => { if (n !== sw.current) switchTo(n); } })),
+    { label: `Offer ${sw.tv || 'the TV profile'} when opening`, sub: onOff(sw.ask_start), keepOpen: true, sep: true, action: toggle('ask_start') },
+    { label: `Offer ${sw.desk || 'the desk profile'} when exiting to desktop`, sub: onOff(sw.ask_exit), keepOpen: true, action: toggle('ask_exit') },
+    { label: 'TV profile', sub: (sw.tv || '–') + '  ›', action: pick('tv', 'Which profile is the TV one?') },
+    { label: 'Desk profile', sub: (sw.desk || '–') + '  ›', action: pick('desk', 'Which profile is the desk one?') },
+  ], { back });
+}
+
 function powerMenu(back) {
   const self = () => powerMenu(back);
   openModal('PC power', '', [
@@ -1558,7 +1657,7 @@ function confirmPower(action, question, back) {
 // Item kinds: plain action { label, sub?, action }, checkbox { check: true, checked },
 // text field { input: true, value, placeholder }, plus flags keepOpen / danger / sep / detail.
 function openModal(title, text, items, opts = {}) {
-  S.modal = { items, index: 0, back: opts.back };
+  S.modal = { items, index: 0, back: opts.back, onClose: opts.onClose };
   $('#modal-title').textContent = title;
   $('#modal-text').textContent = text;
   $('#modal').classList.toggle('wide', !!opts.wide);
@@ -1617,9 +1716,11 @@ function renderModal() {
 }
 function closeModal() {
   if (document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
+  const onClose = S.modal && S.modal.onClose;
   S.modal = null;
   $('#modal').hidden = true;
   renderHints();
+  if (onClose) onClose();
 }
 function modalSelect() {
   const it = S.modal.items[S.modal.index];
@@ -1657,7 +1758,9 @@ function toast(msg) {
 Input.on(action => {
   if (skipBoot) { skipBoot(); return; }
   if (S.launching) {
-    if (action === 'b') { Sfx.play('back'); hideLaunching(); }
+    const state = S.launching.state;
+    if (action === 'b' && state !== 'returning') { Sfx.play('back'); hideLaunching(); api.leave_splash(); }
+    else if (action === 'a' && (state === 'playing' || state === 'store')) { Sfx.play('select'); api.resume_game(); }
     return;
   }
   if (S.modal) {
@@ -1671,6 +1774,7 @@ Input.on(action => {
     else if (action === 'view' && S.modal.friends) { Sfx.play('back'); closeModal(); }  // the same button closes it
     return;
   }
+  if (document.body.classList.contains('booting')) return;  // the launcher isn't on screen yet
   if (action === 'menu') return mainMenu();
   if (action === 'view') return openProfile();
   if (action === 'lb' || action === 'rb') {
@@ -1923,10 +2027,14 @@ function themeMenu(back) {
   api = await whenApi();
   const libReady = loadLibrary(false);
   refreshSteam();
+  const setup = api.switcher_info().catch(() => null);  // asked for early: it takes about half a second
   const settings = await libReady.then(() => S.settings, () => S.settings);
+  // before anything of the launcher shows, so it starts once, on the right screen
+  const switched = settings.welcomed ? await offerTvSetup(setup) : null;
   if (settings.boot !== false) await playBoot();
   renderHints();
   document.body.classList.remove('booting');
   Music.enabled = S.settings.music;
   if (!S.settings.welcomed) showWelcome();
+  if (switched && !switched.ok) switchResult(switched);
 })();

@@ -13,7 +13,7 @@ import time
 import webview
 
 from launcher import (artwork, discover, drives, elevate, installers, metadata, monitors, mover, owned, scanners, steamlink,
-                      storelaunch, stores, uninstall, winsys)
+                      storelaunch, stores, switcher, uninstall, winsys)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(ROOT, 'config.json')
@@ -50,6 +50,8 @@ def _write_json(path, data):
 class Api:
     def __init__(self):
         self._window = None
+        self._cover = winsys.Cover(TITLE)
+        self._fullscreen = True
         self._lock = threading.Lock()
         self._games = {}
         self._art_thread = None
@@ -127,6 +129,8 @@ class Api:
         g = self._games.get(gid)
         if not g:
             return {'ok': False, 'error': 'Game not found'}
+        self._cover.topmost = self._fullscreen
+        self._cover.launching()  # from here to the game's own window, only the launch screen shows
         launched_at = time.time()
         logging.getLogger('launcher.session').info('launching %s (%s)', g['name'], g['launch'].get('target'))
         try:
@@ -143,6 +147,7 @@ class Api:
             else:
                 winsys.launch(self._launch_spec(g))
         except Exception as e:
+            self._cover.off()
             return {'ok': False, 'error': str(e)}
         self._gstate(gid)['last_played'] = time.time()
         self._save()
@@ -152,29 +157,45 @@ class Api:
 
         def step_aside(game_hwnd):
             # Tuck the launcher, still showing the launch screen, right behind the game's window rather
-            # than minimising it: when the game closes, Windows shows the launch screen straight away
-            # instead of the desktop, while the session makes sure the game is really gone.
-            if not winsys.place_behind(TITLE, game_hwnd) and self._window:
-                self._window.minimize()
+            # than minimising it, so the launch screen is what's there when the game closes.
+            self._cover.off()
+            if not winsys.place_behind(TITLE, game_hwnd):  # the game still goes in front when it gets the focus
+                logging.getLogger('launcher.session').info("couldn't place the launcher right behind the game")
+
+        def window_gone(ended):
+            self._cover.on()
+            self._emit('game-status', {'id': gid, 'status': 'returning' if ended else 'starting'})
 
         def status(state):
             self._emit('game-status', {'id': gid, 'status': state})
+
+        def failed():
+            self._cover.off()
+            self._emit('game-failed', {'id': gid})
 
         def exited(seconds):
             st = self._gstate(gid)
             st['playtime'] = st.get('playtime', 0) + max(seconds, 0)
             st['last_played'] = time.time()
             self._save()
-            if self._window and winsys.is_minimized(TITLE):
-                self._window.restore()
-            winsys.bring_to_front(TITLE)
+            self._cover.returned(20)
             self._emit('game-exited', {'id': gid, 'game': self._public(g)})
 
-        # Store apps (Battle.net, Rockstar, EA, Ubisoft) that pop up while they start the game stay
-        # minimised behind the launch screen for a while; then they're shown, in case one needs the user.
         winsys.GameSession(g.get('install_dir'), started, exited, step_aside, launched_at, on_status=status,
-                           hide_stores=25, on_hid=lambda: winsys.bring_to_front(TITLE))
+                           cover=self._cover, on_window_gone=window_gone, on_failed=failed)
         return {'ok': True}
+
+    def resume_game(self):
+        """From the launch screen, back to the running game (or the store app it's waiting on)."""
+        session = winsys.GameSession.current
+        return bool(session and session.focus())
+
+    def leave_splash(self):
+        """The user closed the launch screen: stop covering the screen for the game."""
+        if winsys.GameSession.current:
+            winsys.GameSession.current.dismissed = True
+        self._cover.off()
+        return True
 
     # ------------------------------------------------------------ launch options (extra command-line parameters)
     @staticmethod
@@ -353,6 +374,7 @@ class Api:
 
     def open_sgdb(self):
         try:
+            self._cover.off()  # it should come to the front
             os.startfile('https://www.steamgriddb.com/profile/preferences/api')
         except OSError:
             return False
@@ -430,6 +452,7 @@ class Api:
         if not target or (what in ('chat', 'profile') and not steamid):
             return False
         try:
+            self._cover.off()  # it should come to the front
             os.startfile(target)
         except OSError:
             return False
@@ -560,6 +583,7 @@ class Api:
     def open_store(self, store_id):
         """Open a store's own app, and step aside so it shows."""
         try:
+            self._cover.off()  # it should come to the front
             ok = stores.open_app(store_id)
         except OSError as e:
             logging.getLogger('launcher').warning('open store %s: %s', store_id, e)
@@ -690,6 +714,7 @@ class Api:
         if not (stores or local):
             return False
         try:
+            self._cover.off()  # it should come to the front
             os.startfile(uri)
         except OSError as e:
             logging.getLogger('launcher').warning('install %s: %s', uri, e)
@@ -742,6 +767,7 @@ class Api:
         folder = g and g.get('install_dir')
         if not folder or not os.path.isdir(folder):
             return False
+        self._cover.off()  # it should come to the front
         os.startfile(folder)
         if self._window:
             threading.Timer(1.2, self._window.minimize).start()
@@ -754,6 +780,7 @@ class Api:
         if not target:
             return False
         try:
+            self._cover.off()  # it should come to the front
             os.startfile(target)
         except OSError:
             return False
@@ -844,6 +871,7 @@ class Api:
         """Start uninstalling a game. The store or the uninstaller asks the user to confirm."""
         g = self._find(gid)
         try:
+            self._cover.off()  # it should come to the front
             ok = bool(g) and uninstall.run(g)
         except OSError as e:
             logging.getLogger('launcher').warning('uninstall %s: %s', gid, e)
@@ -854,6 +882,7 @@ class Api:
 
     def open_settings_apps(self):
         """Windows Settings at Installed apps, for games the launcher can't uninstall itself."""
+        self._cover.off()  # it should come to the front
         os.startfile('ms-settings:appsfeatures')
         if self._window:
             threading.Timer(1.5, self._window.minimize).start()
@@ -902,6 +931,12 @@ class Api:
         m = next((m for m in monitors.list_monitors() if m['device'] == device), None)
         if not m or not self._window:
             return False
+        self._move_window(m)
+        self._state.setdefault('settings', {})['display'] = {'device': m['device'], 'name': m['name']}
+        self._save()
+        return True
+
+    def _move_window(self, m):
         w = self._window
         if self._fullscreen:
             w.toggle_fullscreen()  # leave fullscreen so the window can be moved
@@ -910,12 +945,67 @@ class Api:
         time.sleep(0.15)
         if self._fullscreen:
             w.toggle_fullscreen()  # fullscreen again, now on the new monitor
-        self._state.setdefault('settings', {})['display'] = {'device': m['device'], 'name': m['name']}
-        self._save()
+
+    # ------------------------------------------------------------ Setup Switcher (TV / desk profiles)
+    def _switcher_cfg(self):
+        return self._state.setdefault('settings', {}).setdefault('switcher', {})
+
+    def switcher_info(self):
+        """What the UI needs: whether Setup Switcher is there, its profiles, which is on now, and the
+        choices made here (which profile is the TV one and which the desk one, and when to offer them)."""
+        cfg = self._switcher_cfg()
+        folder = switcher.find_dir(cfg.get('dir'))
+        if not folder:
+            return {'available': False}
+        try:
+            st = switcher.status(folder)
+        except Exception as e:
+            return {'available': True, 'error': str(e), 'profiles': [], 'current': None}
+        tv, desk = switcher.guess_profiles(st['profiles'])
+        tv = cfg.get('tv') if cfg.get('tv') in st['profiles'] else tv
+        desk = cfg.get('desk') if cfg.get('desk') in st['profiles'] else desk
+        return {'available': True, 'profiles': st['profiles'], 'current': st['current'], 'tv': tv, 'desk': desk,
+                'ask_start': cfg.get('ask_start', True), 'ask_exit': cfg.get('ask_exit', True)}
+
+    def set_switcher(self, key, value):
+        if key in ('tv', 'desk', 'ask_start', 'ask_exit'):
+            self._switcher_cfg()[key] = value
+            self._save()
         return True
 
-    def power(self, action):
+    def switcher_apply(self, name):
+        """Switch to a profile in the background; the result comes as a 'switcher-done' event. The
+        launcher then moves to the display that's main in the new layout (the TV, for a TV profile)."""
+        folder = switcher.find_dir(self._switcher_cfg().get('dir'))
+        if not folder:
+            return False
+
+        def work():
+            log = logging.getLogger('launcher.switcher')
+            try:
+                res = switcher.apply(folder, name)
+            except Exception as e:
+                res = {'ok': False, 'warnings': [str(e)]}
+            log.info('switched to %s: %s', name, res)
+            try:
+                time.sleep(1.0)  # let Windows settle the new layout
+                main_display = next((m for m in monitors.list_monitors() if m['primary']), None)
+                if main_display and self._window and monitors.device_of_window(TITLE) != main_display['device']:
+                    self._move_window(main_display)
+                winsys.bring_to_front(TITLE)
+                time.sleep(0.4)  # the page takes its new size before the boot screen plays
+            except Exception:
+                log.exception('moving to the main display')  # the UI is waiting for the event below
+            self._emit('switcher-done', {'name': name, **res})
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def power(self, action, switch_to=None):
         if action == 'exit':
+            folder = switch_to and switcher.find_dir(self._switcher_cfg().get('dir'))
+            if folder:
+                switcher.apply_detached(folder, switch_to)  # carries on after the launcher has closed
             threading.Timer(0.2, self._window.destroy).start()
         elif action in ('sleep', 'restart', 'shutdown'):
             winsys.power(action)

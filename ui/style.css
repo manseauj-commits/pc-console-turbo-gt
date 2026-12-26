@@ -453,7 +453,9 @@ body[data-view="details"] #hero-actions { flex-wrap: wrap; }
 }
 .launch-bar { width: 16rem; height: .25rem; margin: 1.2rem auto 0; border-radius: 1rem; background: rgba(255,255,255,.22); overflow: hidden; box-shadow: 0 0 .6rem rgba(0,0,0,.6); }
 .launch-bar span { display: block; width: 35%; height: 100%; background: #fff; border-radius: inherit; animation: slide 1.2s ease-in-out infinite; }
-#launching.running .launch-bar { visibility: hidden; }
+#launching[data-state="playing"] .launch-bar, #launching[data-state="store"] .launch-bar { visibility: hidden; }
+#launching.leaving { opacity: 0; transition: opacity .4s ease; }
+#launch-hints { position: absolute; bottom: 2.4rem; left: 0; right: 0; z-index: 2; display: flex; justify-content: center; gap: 2rem; color: #fff; text-shadow: 0 .1rem .4rem rgba(0,0,0,.9); }
 
 /* ------------------------------------------------------------- toast */
 #toast {
@@ -470,6 +472,9 @@ body[data-view="details"] #hero-actions { flex-wrap: wrap; }
 @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(290%); } }
 
 body.booting .view, body.booting #hints { opacity: 0; }
+/* just under the modal, so a question can be asked before the launcher itself is seen */
+#curtain { position: fixed; inset: 0; z-index: 19; display: none; place-items: center; background: var(--bg); color: var(--muted); font-size: 1.3rem; font-weight: 500; }
+body.booting #curtain { display: grid; }
 
 /* game management: owned but not installed */
 #own-head { position: absolute; top: 6.4rem; left: 4rem; right: 4rem; display: flex; align-items: center; gap: 2.5rem; }

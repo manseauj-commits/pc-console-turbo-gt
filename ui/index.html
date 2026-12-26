@@ -98,9 +98,13 @@
       <div id="launch-status">Starting</div>
       <div class="launch-bar"><span></span></div>
     </div>
+    <div id="launch-hints"></div>
   </div>
 
   <div id="toast" hidden></div>
+
+  <!-- covers everything until the boot screen: the TV setup question is asked on it, before the launcher shows -->
+  <div id="curtain"><span id="curtain-text"></span></div>
 
   <!-- filled by the active theme's boot sequence (themes.js) -->
   <div id="boot" hidden></div>
