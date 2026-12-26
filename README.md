@@ -232,3 +232,7 @@ ui/                   index.html, style.css, app.js (UI), input.js (gamepad/keyb
                       sfx.js (UI sounds), music.js (ambient music),
                       themes.js + themes.css (themes, boot screens, jingles)
 ```
+
+## License
+
+[MIT](LICENSE)
